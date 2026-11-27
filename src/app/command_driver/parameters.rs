@@ -32,31 +32,9 @@ impl OpenCADStudio {
         parameters: Vec<String>,
     ) {
         if !dimensions.is_empty() {
-            self.tabs[i].scene.erase_entities(&dimensions);
+            self.tabs[i].scene.erase_constraint_owned(&dimensions);
         }
-        let unused: Vec<String> = parameters
-            .into_iter()
-            .filter(|name| {
-                !self.tabs[i]
-                    .scene
-                    .parametric_constraints
-                    .iter()
-                    .flat_map(|set| set.constraints.iter())
-                    .any(|constraint| {
-                        matches!(
-                            &constraint.driving_param,
-                            Some(crate::scene::named_parameters::DrivingValue::Named(used))
-                                if used == name
-                        )
-                    })
-            })
-            .collect();
-        if !unused.is_empty() {
-            self.tabs[i].scene.record_undo_named_parameters_before();
-            for name in &unused {
-                self.tabs[i].scene.named_parameters_mut().remove(name);
-            }
-        }
+        self.tabs[i].scene.drop_unread_named_parameters(parameters);
     }
 
     /// `Dynamic` or `Annotational`, the DCFORM setting.
@@ -741,7 +719,7 @@ impl OpenCADStudio {
                     };
                     if annotational {
                         entity.as_entity_mut().set_layer(active_layer.clone());
-                        entity.common_mut().color = codec::types::Color::ByLayer;
+                        entity.common_mut().color = document::types::Color::ByLayer;
                         // The dynamic form's screen-size and horizontal-text
                         // overrides go; the style draws it.
                         for code in [
@@ -760,7 +738,7 @@ impl OpenCADStudio {
                         entity
                             .as_entity_mut()
                             .set_layer(DYNAMIC_DIMENSION_LAYER.to_string());
-                        entity.common_mut().color = codec::types::Color::Rgb {
+                        entity.common_mut().color = document::types::Color::Rgb {
                             r: 103,
                             g: 109,
                             b: 118,
@@ -915,7 +893,11 @@ impl OpenCADStudio {
         Task::none()
     }
 
-    pub(super) fn apply_continuous_constraints(&mut self, i: usize, new_handles: &[codec::Handle]) {
+    pub(super) fn apply_continuous_constraints(
+        &mut self,
+        i: usize,
+        new_handles: &[document::Handle],
+    ) {
         let supported_creation = self.tabs[i].active_cmd.as_ref().is_some_and(|command| {
             matches!(
                 command.name(),
@@ -937,7 +919,7 @@ impl OpenCADStudio {
     pub(in crate::app) fn apply_inferred_constraints(
         &mut self,
         i: usize,
-        changed_handles: &[codec::Handle],
+        changed_handles: &[document::Handle],
     ) {
         if !self.constraint_infer || changed_handles.is_empty() {
             return;

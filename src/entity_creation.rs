@@ -6,8 +6,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn face3d_builds_from_three_or_four_corners() {
+        let tri = json!({"type":"Face3D","corners":[[0,0,0],[10,0,0],[0,10,5]]});
+        assert!(build_entity(&tri, None).is_ok());
+        let quad = json!({"type":"Face3D","corners":[[0,0,0],[10,0,0],[10,10,5],[0,10,5]]});
+        assert!(build_entity(&quad, None).is_ok());
+        let bad = json!({"type":"Face3D","corners":[[0,0,0],[10,0,0]]});
+        assert!(build_entity(&bad, None).is_err());
+    }
+
+    #[test]
+    fn polyface_mesh_rejects_out_of_range_face_indices() {
+        let good = json!({"type":"PolyfaceMesh","vertices":[[0,0,0],[1,0,0],[0,1,0]],"faces":[[0,1,2]]});
+        assert!(build_entity(&good, None).is_ok());
+        let bad = json!({"type":"PolyfaceMesh","vertices":[[0,0,0],[1,0,0],[0,1,0]],"faces":[[0,1,5]]});
+        assert!(build_entity(&bad, None).is_err());
+    }
+
+    #[test]
     fn published_examples_build_with_the_real_factory() {
-        let document = codec::Document::new();
+        let document = document::Document::new();
         for kind in TYPES {
             let contract = schema(kind).unwrap();
             for example in contract["examples"].as_array().unwrap() {
@@ -30,15 +48,60 @@ mod tests {
                 .unwrap()
                 .common()
                 .color,
-            codec::types::Color::from_index(2)
+            document::types::Color::from_index(2)
         );
         let spline = json!({"type":"Spline","degree":2.0,"control_points":[[0,0],[5,10],[10,0]]});
         validate_entity(&spline, "").unwrap();
-        let codec::EntityType::Spline(built) = build_entity(&spline, Some(&document)).unwrap()
+        let document::EntityType::Spline(built) = build_entity(&spline, Some(&document)).unwrap()
         else {
             panic!("expected spline")
         };
         assert_eq!(built.degree, 2);
+    }
+
+    /// ATTDEF, REGION and the lineweight, linetype and justification that
+    /// MCP callers set at creation instead of patching afterwards.
+    #[test]
+    fn builds_attdef_region_and_creation_properties() {
+        let document = document::Document::new();
+        let spec = json!({"type":"AttDef","tag":"circuit","prompt":"Circuit","default":"7",
+            "position":[10,20],"height":3,"justify":"MC","invisible":true,"preset":true,
+            "lineweight":35,"layer":"TAGS"});
+        validate_entity(&spec, "").unwrap();
+        let built = build_entity(&spec, Some(&document)).unwrap();
+        assert_eq!(built.common().line_weight.value(), 35);
+        assert_eq!(built.common().layer, "TAGS");
+        let document::EntityType::AttributeDefinition(definition) = built else {
+            panic!("expected an attribute definition")
+        };
+        assert_eq!(definition.tag, "CIRCUIT");
+        assert_eq!((definition.prompt.as_str(), definition.default_value.as_str()), ("Circuit", "7"));
+        assert!(definition.flags.invisible && definition.flags.preset && !definition.flags.constant);
+        assert_eq!((definition.alignment_point.x, definition.alignment_point.y), (10.0, 20.0));
+        assert!(definition.insertion_point.x < 10.0, "start sits left of the centre");
+
+        let region = json!({"type":"Region","loops":[[[0,0],[10,0],[10,10],[0,10]],[[3,3],[7,3],[7,7],[3,7]]]});
+        let document::EntityType::Region(region) = build_entity(&region, Some(&document)).unwrap()
+        else {
+            panic!("expected a region")
+        };
+        assert!(region.acis_data.has_data());
+        assert_eq!(region.wires.len(), 8, "outer square and hole edges");
+        let crossing = json!({"type":"Region","loops":[[[0,0],[10,10],[10,0],[0,10]]]});
+        assert!(build_entity(&crossing, None).is_err());
+
+        let text = json!({"type":"Text","value":"A","position":[5,5],"justify":"TR"});
+        let document::EntityType::Text(text) = build_entity(&text, Some(&document)).unwrap() else {
+            panic!("expected text")
+        };
+        assert_eq!(text.alignment_point.map(|p| (p.x, p.y)), Some((5.0, 5.0)));
+        let fit = json!({"type":"Text","value":"A","position":[0,0],"justify":"F"});
+        assert_eq!(build_entity(&fit, None).unwrap_err()["code"], "second_point_required");
+
+        let dashed = json!({"type":"Line","start":[0,0],"end":[1,0],"linetype":"NOSUCH"});
+        assert_eq!(build_entity(&dashed, Some(&document)).unwrap_err()["code"], "invalid_linetype");
+        let heavy = json!({"type":"Line","start":[0,0],"end":[1,0],"lineweight":33});
+        assert!(validate_entity(&heavy, "").is_err());
     }
 
     #[test]
@@ -84,8 +147,66 @@ mod tests {
         let spec = json!({"type":"Text","value":"Label","position":[0,0],"style":"missing_style"});
         assert!(validate_entity(&spec, "").is_ok());
         assert_eq!(
-            build_entity(&spec, Some(&codec::Document::new())).unwrap_err()["code"],
+            build_entity(&spec, Some(&document::Document::new())).unwrap_err()["code"],
             "invalid_text_style"
+        );
+    }
+
+    fn built_hatch(spec: Value) -> document::entities::Hatch {
+        match build_entity(&spec, Some(&document::Document::new())) {
+            Ok(document::EntityType::Hatch(hatch)) => *hatch,
+            other => panic!("expected a hatch, built {other:?}"),
+        }
+    }
+
+    /// A pattern hatch carries its pattern lines, the definition a drawing
+    /// stores and other readers draw from: scaled and turned the way the
+    /// Properties palette does it when the pattern is chosen there.
+    #[test]
+    fn a_created_pattern_hatch_stores_its_pattern_lines() {
+        let hatch = built_hatch(json!({
+            "type": "Hatch",
+            "boundary": [[0, 0], [10, 0], [10, 10], [0, 10]],
+            "pattern": "ANSI31",
+            "pattern_scale": 2,
+            "pattern_angle_deg": 30,
+        }));
+        let entry = crate::scene::model::hatch_patterns::find("ANSI31").unwrap();
+        let mut expected = crate::scene::model::hatch_patterns::build_dxf_pattern(entry);
+        crate::entities::hatch::scale_pattern_geometry(&mut expected, 2.0);
+        crate::entities::hatch::rotate_pattern_geometry(&mut expected, 30f64.to_radians());
+        assert!(!hatch.is_solid);
+        assert_eq!(hatch.pattern.name, "ANSI31");
+        assert!(
+            !hatch.pattern.lines.is_empty(),
+            "the ANSI31 hatch has no pattern lines"
+        );
+        assert_eq!(hatch.pattern.lines, expected.lines);
+        assert_eq!(hatch.pattern_scale, 2.0);
+        assert!((hatch.pattern_angle - 30f64.to_radians()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_created_hatch_named_solid_is_a_solid_fill() {
+        let hatch = built_hatch(json!({
+            "type": "Hatch",
+            "boundary": [[0, 0], [10, 0], [10, 10]],
+            "pattern": "solid",
+        }));
+        assert!(hatch.is_solid, "pattern SOLID built a pattern hatch");
+        assert!(hatch.pattern.lines.is_empty());
+    }
+
+    #[test]
+    fn a_created_hatch_refuses_a_pattern_outside_the_catalog() {
+        let spec = json!({
+            "type": "Hatch",
+            "boundary": [[0, 0], [10, 0], [10, 10]],
+            "pattern": "NO_SUCH_PATTERN",
+        });
+        assert_eq!(
+            build_entity(&spec, Some(&document::Document::new())).unwrap_err()["code"],
+            "invalid_pattern"
         );
     }
 }
@@ -102,6 +223,22 @@ pub const TYPES: &[&str] = &[
     "Insert",
     "Solid",
     "Hatch",
+    "AttDef",
+    "Region",
+    "PolyfaceMesh",
+    "Face3D",
+];
+
+/// Lineweights a drawing can store, in hundredths of a millimetre, with
+/// ByLayer (-1), ByBlock (-2) and Default (-3).
+const LINEWEIGHTS: [i16; 27] = [
+    -3, -2, -1, 0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120,
+    140, 158, 200, 211,
+];
+
+/// Justification keywords as TEXT and ATTDEF take them.
+const JUSTIFY: [&str; 15] = [
+    "L", "A", "F", "C", "M", "R", "TL", "TC", "TR", "ML", "MC", "MR", "BL", "BC", "BR",
 ];
 
 fn point(min: usize, max: usize) -> Value {
@@ -153,7 +290,8 @@ fn build_schema(name: &str) -> Result<Value, String> {
     let number = json!({"type":"number"});
     let string = json!({"type":"string"});
     let boolean = json!({"type":"boolean"});
-    let mut properties = json!({"type":{"type":"string","pattern":pattern},"layer":{"type":"string","description":"Missing layers are created; empty uses the default layer."},"color":{"type":"integer","minimum":-32768,"maximum":32767,"description":"DXF indexed color, including ByLayer/ByBlock sentinels."}});
+    let mut properties = json!({"type":{"type":"string","pattern":pattern},"layer":{"type":"string","description":"Missing layers are created; empty uses the default layer."},"color":{"type":"integer","minimum":-32768,"maximum":32767,"description":"DXF indexed color, including ByLayer/ByBlock sentinels."},"lineweight":{"type":"integer","enum":LINEWEIGHTS,"description":"Hundredths of a millimetre (25 = 0.25 mm); -1 ByLayer, -2 ByBlock, -3 Default."},"linetype":{"type":"string","description":"Nonempty linetype names must exist in the target document; empty or ByLayer keeps ByLayer."}});
+    let justify = json!({"type":"string","enum":JUSTIFY,"description":"L (default), A(lign), F(it), C, M, R, TL…BR. Except L, position is the justification point; A and F also take second_point."});
     let (required, example) = match *canonical {
         "Line" => {
             properties["start"] = point(2, 3);
@@ -205,6 +343,10 @@ fn build_schema(name: &str) -> Result<Value, String> {
             properties["height"] = json!({"type":"number","default":2.5,"description":"Absolute value, clamped to at least 0.000001."});
             properties["rotation_deg"] = number.clone();
             properties["style"] = json!({"type":"string","description":"Nonempty style names must exist in the target document."});
+            if *canonical == "Text" {
+                properties["justify"] = justify.clone();
+                properties["second_point"] = point(2, 3);
+            }
             if *canonical == "MText" {
                 properties["width"] = json!({"type":"number","description":"Positive values set rectangle width; otherwise default."});
             }
@@ -232,15 +374,55 @@ fn build_schema(name: &str) -> Result<Value, String> {
                 json!({"type":"Solid","corners":[[0,0,0],[10,0,0],[0,10,0]]}),
             )
         }
+        "Face3D" => {
+            properties["corners"] = json!({"type":"array","minItems":3,"maxItems":4,"items":point(3,3),"description":"Three or four [x,y,z] corners; with three, the fourth repeats the third (a triangle)."});
+            (
+                vec!["corners"],
+                json!({"type":"Face3D","corners":[[0,0,0],[10,0,0],[0,10,5]]}),
+            )
+        }
         "Hatch" => {
             properties["boundary"] = json!({"type":"array","minItems":3,"items":point(2,3),"description":"Closed XY boundary; optional Z is ignored."});
             properties["solid"] = boolean.clone();
-            properties["pattern"] = string;
+            properties["pattern"] = string.clone();
             properties["pattern_scale"] = json!({"type":"number","default":1,"description":"Absolute value, clamped to at least 0.000001."});
             properties["pattern_angle_deg"] = number.clone();
             (
                 vec!["boundary"],
                 json!({"type":"Hatch","boundary":[[0,0],[10,0],[0,10]],"solid":true}),
+            )
+        }
+        "AttDef" => {
+            properties["tag"] = json!({"type":"string","minLength":1,"pattern":"^\\S+$","description":"No spaces; stored upper case."});
+            properties["prompt"] = string.clone();
+            properties["default"] = json!({"type":"string","description":"Default value (the value of a constant attribute)."});
+            properties["position"] = point(2, 3);
+            properties["second_point"] = point(2, 3);
+            properties["height"] = json!({"type":"number","default":2.5,"description":"Absolute value, clamped to at least 0.000001."});
+            properties["rotation_deg"] = number.clone();
+            properties["style"] = json!({"type":"string","description":"Nonempty style names must exist in the target document."});
+            properties["justify"] = justify.clone();
+            for key in ["invisible", "constant", "verify", "preset", "lock_position"] {
+                properties[key] = boolean.clone();
+            }
+            (
+                vec!["tag", "position"],
+                json!({"type":"AttDef","tag":"CIRCUIT","prompt":"Circuit number","default":"1","position":[0,0],"height":2.5,"justify":"MC"}),
+            )
+        }
+        "Region" => {
+            properties["loops"] = json!({"type":"array","minItems":1,"items":{"type":"array","minItems":3,"items":point(2,3)},"description":"Closed coplanar boundaries as vertex lists: the first is the outer boundary, any others are holes."});
+            (
+                vec!["loops"],
+                json!({"type":"Region","loops":[[[0,0],[10,0],[10,10],[0,10]],[[3,3],[7,3],[7,7],[3,7]]]}),
+            )
+        }
+        "PolyfaceMesh" => {
+            properties["vertices"] = json!({"type":"array","minItems":3,"maxItems":32767,"items":point(3,3),"description":"Mesh vertices as [x, y, z]. At most 32767 per mesh (polyface vertex numbers are 16-bit); split larger surfaces across several meshes."});
+            properties["faces"] = json!({"type":"array","minItems":1,"items":{"type":"array","minItems":3,"maxItems":4,"items":{"type":"integer","minimum":0}},"description":"Faces as 0-based indices into vertices: three for a triangle, four for a quad."});
+            (
+                vec!["vertices", "faces"],
+                json!({"type":"PolyfaceMesh","vertices":[[0,0,0],[10,0,0],[10,10,5],[0,10,5]],"faces":[[0,1,2],[0,2,3]]}),
             )
         }
         "Spline" => {
@@ -304,7 +486,7 @@ fn failure(code: &str, error: impl ToString) -> Value {
 
 /// Parse `[x,y]` or `[x,y,z]` without silently turning a malformed
 /// coordinate into zero.
-fn point_value(value: Option<&Value>, label: &str, code: &str) -> Parsed<codec::types::Vector3> {
+fn point_value(value: Option<&Value>, label: &str, code: &str) -> Parsed<document::types::Vector3> {
     let values = value
         .and_then(Value::as_array)
         .filter(|v| (2..=3).contains(&v.len()))
@@ -325,15 +507,19 @@ fn point_value(value: Option<&Value>, label: &str, code: &str) -> Parsed<codec::
         })
         .transpose()?
         .unwrap_or(0.0);
-    Ok(codec::types::Vector3::new(coord(0)?, coord(1)?, z))
+    Ok(document::types::Vector3::new(coord(0)?, coord(1)?, z))
 }
 
 /// `[x,y]` or `[x,y,z]` (missing z = 0) from `req[key]`.
-pub(crate) fn point_field(req: &Value, key: &str) -> Parsed<codec::types::Vector3> {
+pub(crate) fn point_field(req: &Value, key: &str) -> Parsed<document::types::Vector3> {
     point_value(req.get(key), key, "invalid_point")
 }
 
-fn point_list_field(spec: &Value, key: &str, minimum: usize) -> Parsed<Vec<codec::types::Vector3>> {
+fn point_list_field(
+    spec: &Value,
+    key: &str,
+    minimum: usize,
+) -> Parsed<Vec<document::types::Vector3>> {
     let points = spec[key]
         .as_array()
         .filter(|points| points.len() >= minimum)
@@ -400,12 +586,16 @@ fn finite_angle_field(spec: &Value, key: &str) -> Parsed<f64> {
         .ok_or_else(|| failure("invalid_angle", format!("arc needs a finite {key}")))
 }
 
-fn apply_common_properties(spec: &Value, entity: &mut codec::EntityType) -> Parsed<()> {
+fn apply_common_properties(
+    spec: &Value,
+    entity: &mut document::EntityType,
+    document: Option<&document::Document>,
+) -> Parsed<()> {
     if let Some(layer) = spec["layer"].as_str() {
         if !layer.is_empty()
             && !matches!(
                 entity,
-                codec::EntityType::Block(_) | codec::EntityType::BlockEnd(_)
+                document::EntityType::Block(_) | document::EntityType::BlockEnd(_)
             )
         {
             entity.common_mut().layer = layer.to_owned();
@@ -415,14 +605,72 @@ fn apply_common_properties(spec: &Value, entity: &mut codec::EntityType) -> Pars
         .as_f64()
         .filter(|n| n.fract() == 0.0 && (-32768.0..=32767.0).contains(n))
     {
-        entity.common_mut().color = codec::types::Color::from_index(index as i16);
+        entity.common_mut().color = document::types::Color::from_index(index as i16);
+    }
+    if let Some(weight) = spec["lineweight"].as_f64() {
+        let weight = Some(weight)
+            .filter(|w| w.fract() == 0.0 && LINEWEIGHTS.contains(&(*w as i16)))
+            .ok_or_else(|| {
+                failure_at(
+                    "invalid_lineweight",
+                    "/lineweight",
+                    "lineweight must be a standard value in hundredths of a millimetre, or -1/-2/-3",
+                )
+            })?;
+        entity.common_mut().line_weight = document::types::LineWeight::from_value(weight as i16);
+    }
+    if let Some(linetype) = spec["linetype"].as_str().filter(|name| !name.is_empty()) {
+        if !linetype.eq_ignore_ascii_case("ByLayer")
+            && document.is_some_and(|document| !document.line_types.contains(linetype))
+        {
+            return Err(failure_at(
+                "invalid_linetype",
+                "/linetype",
+                format!("Linetype '{linetype}' does not exist in the document"),
+            ));
+        }
+        entity.common_mut().linetype = linetype.to_owned();
     }
     Ok(())
 }
 
+/// `justify` as the attribute-definition builder takes it; `None` is Left.
+fn justify_field(spec: &Value) -> Parsed<crate::modules::draw::draw::attdef::Justify> {
+    use crate::modules::draw::draw::attdef::Justify;
+    match spec.get("justify") {
+        None | Some(Value::Null) => Ok(Justify::Left),
+        Some(value) => value.as_str().and_then(Justify::from_keyword).ok_or_else(|| {
+            failure_at(
+                "invalid_justify",
+                "/justify",
+                "justify must be one of L, A, F, C, M, R, TL, TC, TR, ML, MC, MR, BL, BC, BR",
+            )
+        }),
+    }
+}
+
+/// Align and Fit run the baseline from `position` to `second_point`.
+fn second_point_field(
+    spec: &Value,
+    justify: crate::modules::draw::draw::attdef::Justify,
+) -> Parsed<Option<document::types::Vector3>> {
+    let point = spec
+        .get("second_point")
+        .map(|_| point_field(spec, "second_point"))
+        .transpose()?;
+    if justify.two_point() && point.is_none() {
+        return Err(failure_at(
+            "second_point_required",
+            "/second_point",
+            "justify A or F needs second_point, the other end of the baseline",
+        ));
+    }
+    Ok(point.filter(|_| justify.two_point()))
+}
+
 /// An explicit text style must exist in the current document; otherwise a
 /// typo would silently fall back to the default style.
-fn text_style_field(spec: &Value, document: Option<&codec::Document>) -> Parsed<Option<String>> {
+fn text_style_field(spec: &Value, document: Option<&document::Document>) -> Parsed<Option<String>> {
     let Some(style) = spec["style"].as_str().filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
@@ -440,10 +688,10 @@ fn text_style_field(spec: &Value, document: Option<&codec::Document>) -> Parsed<
 /// document only the shape is checked, as for text styles; the scene then
 /// fills a bare reference with the defaults.
 fn insert_attributes(
-    insert: &codec::entities::Insert,
+    insert: &document::entities::Insert,
     values: &Value,
-    document: Option<&codec::Document>,
-) -> Parsed<Vec<codec::entities::AttributeEntity>> {
+    document: Option<&document::Document>,
+) -> Parsed<Vec<document::entities::AttributeEntity>> {
     let at = |tag: &str| format!("/attributes/{}", tag.replace('~', "~0").replace('/', "~1"));
     let object = values.as_object().ok_or_else(|| {
         failure_at(
@@ -474,7 +722,7 @@ fn insert_attributes(
         let definition = document
             .entities_in_block(block)
             .find_map(|entity| match entity {
-                codec::EntityType::AttributeDefinition(definition)
+                document::EntityType::AttributeDefinition(definition)
                     if definition.tag.eq_ignore_ascii_case(tag) =>
                 {
                     Some(definition)
@@ -512,10 +760,10 @@ fn insert_attributes(
 /// here so a bad definition aborts the whole batch before anything commits.
 pub(crate) fn build_entity(
     spec: &Value,
-    document: Option<&codec::Document>,
-) -> Parsed<codec::EntityType> {
-    use codec::entities::*;
-    use codec::types::Vector3;
+    document: Option<&document::Document>,
+) -> Parsed<document::EntityType> {
+    use document::entities::*;
+    use document::types::Vector3;
     let kind = spec["type"].as_str().unwrap_or("").to_ascii_uppercase();
     // Preserve the public unknown-field error while deriving allowed keys from
     // the published contract, rather than maintaining another field list.
@@ -674,7 +922,7 @@ pub(crate) fn build_entity(
                 let y = point[1].as_f64().filter(|v| v.is_finite()).ok_or_else(|| {
                     failure("invalid_vertices", "polyline vertices must be finite [x,y]")
                 })?;
-                pline.add_point(codec::types::Vector2::new(x, y));
+                pline.add_point(document::types::Vector2::new(x, y));
             }
             if spec["closed"].as_bool().unwrap_or(false) {
                 pline.close();
@@ -696,6 +944,34 @@ pub(crate) fn build_entity(
             if let Some(style) = text_style_field(spec, document)? {
                 text.style = style;
             }
+            let justify = justify_field(spec)?;
+            let second = second_point_field(spec, justify)?;
+            let (h, v) = justify.alignment();
+            use document::entities::attribute_definition::{
+                HorizontalAlignment as AH, VerticalAlignment as AV,
+            };
+            text.horizontal_alignment = match h {
+                AH::Left => TextHorizontalAlignment::Left,
+                AH::Center => TextHorizontalAlignment::Center,
+                AH::Right => TextHorizontalAlignment::Right,
+                AH::Aligned => TextHorizontalAlignment::Aligned,
+                AH::Middle => TextHorizontalAlignment::Middle,
+                AH::Fit => TextHorizontalAlignment::Fit,
+            };
+            text.vertical_alignment = match v {
+                AV::Baseline => TextVerticalAlignment::Baseline,
+                AV::Bottom => TextVerticalAlignment::Bottom,
+                AV::Middle => TextVerticalAlignment::Middle,
+                AV::Top => TextVerticalAlignment::Top,
+            };
+            // Except Left, the given point is where the justification puts
+            // the text; Align and Fit run from it to second_point.
+            text.alignment_point = second;
+            if let Some(end) = second {
+                text.rotation =
+                    (end.y - text.insertion_point.y).atan2(end.x - text.insertion_point.x);
+            }
+            crate::entities::text::sync_text_alignment_point(&mut text);
             EntityType::Text(text)
         }
         "MTEXT" => {
@@ -785,37 +1061,238 @@ pub(crate) fn build_entity(
                 let y = point[1].as_f64().filter(|v| v.is_finite()).ok_or_else(|| {
                     failure("invalid_boundary", "hatch boundary must be finite [x,y]")
                 })?;
-                vertices.push(codec::types::Vector2::new(x, y));
+                vertices.push(document::types::Vector2::new(x, y));
             }
             let mut hatch = Hatch::new();
             if spec["solid"].as_bool().unwrap_or(false) {
                 hatch.is_solid = true;
             } else {
-                hatch.is_solid = false;
-                hatch.pattern = HatchPattern::new(
-                    spec["pattern"].as_str().unwrap_or("ANSI31"),
-                );
+                use crate::scene::model::hatch_patterns;
+                let name = spec["pattern"].as_str().unwrap_or("ANSI31");
+                let entry = hatch_patterns::find(name).ok_or_else(|| {
+                    failure_at(
+                        "invalid_pattern",
+                        "/pattern",
+                        format!("unknown hatch pattern '{name}'; use a catalog pattern name"),
+                    )
+                })?;
                 hatch.pattern_scale = spec["pattern_scale"].as_f64().unwrap_or(1.0).abs().max(1e-6);
                 hatch.pattern_angle = deg_field(spec, "pattern_angle_deg");
+                // A drawing stores the pattern as its lines, already scaled
+                // and turned; readers draw from them, not from the name. Build
+                // them the way the Properties palette does when a pattern is
+                // chosen there.
+                let mut pattern = hatch_patterns::build_dxf_pattern(entry);
+                crate::entities::hatch::scale_pattern_geometry(&mut pattern, hatch.pattern_scale);
+                crate::entities::hatch::rotate_pattern_geometry(&mut pattern, hatch.pattern_angle);
+                let origin = hatch.pattern_origin();
+                crate::entities::hatch::translate_pattern_geometry(&mut pattern, origin.x, origin.y);
+                hatch.pattern = pattern;
+                hatch.is_solid = matches!(
+                    entry.gpu,
+                    crate::scene::model::hatch_model::HatchPattern::Solid
+                );
             }
             let mut path = BoundaryPath::external();
             path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(vertices, true)));
             hatch.paths.push(path);
             EntityType::Hatch(Box::new(hatch))
         }
+        "ATTDEF" => {
+            use crate::modules::draw::draw::attdef::{self as attdef, AttdefSpec};
+            let tag = spec["tag"].as_str().unwrap_or("").trim();
+            if tag.is_empty() || tag.contains(char::is_whitespace) {
+                return Err(failure_at(
+                    "invalid_tag",
+                    "/tag",
+                    "attribute tag needs a nonempty value without spaces",
+                ));
+            }
+            let flag = |key: &str, bit: u8| if spec[key].as_bool() == Some(true) { bit } else { 0 };
+            let justify = justify_field(spec)?;
+            let second = second_point_field(spec, justify)?;
+            let to_dvec = |p: Vector3| glam::DVec3::new(p.x, p.y, p.z);
+            let attdef_spec = AttdefSpec {
+                aflags: flag("invisible", attdef::AFLAG_INVISIBLE)
+                    | flag("constant", attdef::AFLAG_CONSTANT)
+                    | flag("verify", attdef::AFLAG_VERIFY)
+                    | flag("preset", attdef::AFLAG_PRESET)
+                    | flag("lock_position", attdef::AFLAG_LOCK),
+                annotative: false,
+                tag: tag.to_owned(),
+                prompt: spec["prompt"].as_str().unwrap_or("").to_owned(),
+                value: spec["default"].as_str().unwrap_or("").to_owned(),
+                justify,
+                style: text_style_field(spec, document)?.unwrap_or_else(|| "Standard".to_owned()),
+                height: spec["height"].as_f64().unwrap_or(2.5).abs().max(1e-6),
+                rotation: deg_field(spec, "rotation_deg"),
+                width_factor: 1.0,
+                oblique_angle: 0.0,
+                boundary_width: 0.0,
+                line_spacing: 1.0,
+                field: None,
+            };
+            attdef::build(
+                &attdef_spec,
+                crate::command::WorkingPlane::default(),
+                to_dvec(point_field(spec, "position")?),
+                second.map(to_dvec),
+            )
+        }
+        "REGION" => region_from_loops(spec)?,
+        "POLYFACEMESH" => polyface_from_spec(spec)?,
+        "FACE3D" => {
+            let raw_corners = spec["corners"]
+                .as_array()
+                .filter(|v| (3..=4).contains(&v.len()))
+                .ok_or_else(|| failure("invalid_corners", "3D face needs 3 or 4 corners"))?;
+            let corners: Vec<Vector3> = raw_corners
+                .iter()
+                .enumerate()
+                .map(|(index, value)| {
+                    if value.as_array().is_none_or(|values| values.len() != 3) {
+                        return Err(failure(
+                            "invalid_corners",
+                            format!("corners[{index}] must be [x,y,z]"),
+                        ));
+                    }
+                    point_value(Some(value), &format!("corners[{index}]"), "invalid_corners")
+                })
+                .collect::<Parsed<_>>()?;
+            let face = match corners.as_slice() {
+                [first, second, third] => document::entities::Face3D::new(*first, *second, *third, *third),
+                [first, second, third, fourth] => document::entities::Face3D::new(*first, *second, *third, *fourth),
+                _ => unreachable!("corner count was validated above"),
+            };
+            EntityType::Face3D(face)
+        }
         other => {
             return Err(failure(
                 "unknown_entity_type",
                 format!(
-                    "Unknown entity type '{other}'. Supported: Line, Circle, Arc, Spline, LwPolyline, Point, Text, MText, Insert, Solid, Hatch"
+                    "Unknown entity type '{other}'. Supported: Line, Circle, Arc, Spline, LwPolyline, Point, Text, MText, Insert, Solid, Hatch, AttDef, Region, PolyfaceMesh, Face3D"
                 ),
             ))
         }
     };
     let mut entity = entity;
-    apply_common_properties(spec, &mut entity)?;
+    apply_common_properties(spec, &mut entity, document)?;
+    // A polyface's vertices and faces carry their own layer, color and lineweight:
+    // give them the mesh's so the whole entity lands on the requested layer.
+    if let document::EntityType::PolyfaceMesh(mesh) = &mut entity {
+        let (layer, color, weight) = (mesh.common.layer.clone(), mesh.common.color, mesh.common.line_weight);
+        for vertex in &mut mesh.vertices {
+            vertex.common.layer = layer.clone();
+            vertex.common.color = color;
+            vertex.common.line_weight = weight;
+        }
+        for face in &mut mesh.faces {
+            face.common.layer = layer.clone();
+            face.common.color = color;
+            face.common.line_weight = weight;
+        }
+    }
     let contract = schema(&kind).expect("supported factory type");
     crate::schema_validation::validate_shape(&contract, spec, "")
         .map_err(|error| failure("invalid_entity_definition", error))?;
     Ok(entity)
+}
+
+/// A polyface mesh from `vertices:[[x,y,z],…]` and `faces:[[i,j,k],…]` (0-based
+/// indices; three corners make a triangle, four a quad). Polyface vertex
+/// numbers are 16-bit, so one mesh holds at most 32767 vertices.
+fn polyface_from_spec(spec: &Value) -> Parsed<document::EntityType> {
+    use document::entities::{PolyfaceFace, PolyfaceMesh, PolyfaceVertex};
+    const MAX_VERTICES: usize = i16::MAX as usize;
+    let invalid = |path: &str, error: String| failure_at("invalid_polyface_mesh", path, error);
+    let points = point_list_field(spec, "vertices", 3).map_err(|_| {
+        invalid("/vertices", "polyface mesh needs at least 3 finite [x,y,z] vertices".to_owned())
+    })?;
+    if points.len() > MAX_VERTICES {
+        return Err(invalid(
+            "/vertices",
+            format!("a polyface mesh holds at most {MAX_VERTICES} vertices; split the surface across several meshes"),
+        ));
+    }
+    let faces = spec["faces"]
+        .as_array()
+        .filter(|faces| !faces.is_empty())
+        .ok_or_else(|| invalid("/faces", "polyface mesh needs faces:[[i,j,k],…]".to_owned()))?;
+    let mut mesh = PolyfaceMesh::new();
+    let ids: Vec<i16> = points
+        .iter()
+        .map(|p| mesh.add_vertex(PolyfaceVertex::new(document::types::Vector3::new(p.x, p.y, p.z))))
+        .collect();
+    for (n, face) in faces.iter().enumerate() {
+        let path = format!("/faces/{n}");
+        let corners = face
+            .as_array()
+            .ok_or_else(|| invalid(&path, format!("faces[{n}] must be a list of vertex indices")))?;
+        let mut corner_ids = Vec::with_capacity(4);
+        for corner in corners {
+            let index = corner
+                .as_u64()
+                .filter(|index| (*index as usize) < ids.len())
+                .ok_or_else(|| {
+                    invalid(&path, format!("faces[{n}] references a vertex outside 0..{}", ids.len()))
+                })?;
+            corner_ids.push(ids[index as usize]);
+        }
+        match corner_ids.len() {
+            3 => {
+                mesh.add_face(PolyfaceFace::triangle(corner_ids[0], corner_ids[1], corner_ids[2]));
+            }
+            4 => {
+                mesh.add_quad(corner_ids[0], corner_ids[1], corner_ids[2], corner_ids[3]);
+            }
+            _ => return Err(invalid(&path, format!("faces[{n}] needs 3 or 4 vertex indices"))),
+        }
+    }
+    Ok(document::EntityType::PolyfaceMesh(mesh))
+}
+
+/// A REGION bounded by closed vertex loops, built by the geometry kernel the
+/// way the REGION command builds one from closed polylines: the first loop
+/// is the outer boundary, the others holes.
+fn region_from_loops(spec: &Value) -> Parsed<document::EntityType> {
+    let invalid = |error: &str| failure_at("invalid_region", "/loops", error);
+    let loops = spec["loops"]
+        .as_array()
+        .filter(|loops| !loops.is_empty())
+        .ok_or_else(|| invalid("region needs loops:[[[x,y],…],…]"))?;
+    let mut plane = None;
+    let mut curves = Vec::with_capacity(loops.len());
+    for (index, vertices) in loops.iter().enumerate() {
+        let points = point_list_field(&json!({ "loop": vertices }), "loop", 3)
+            .map_err(|_| invalid(&format!("loops[{index}] needs at least 3 finite points")))?;
+        let mut pline = document::entities::LwPolyline::new();
+        pline.elevation = points[0].z;
+        for point in &points {
+            pline.add_point(document::types::Vector2::new(point.x, point.y));
+        }
+        pline.close();
+        let Some((loop_plane, mut pieces, true)) =
+            crate::scene::model::presspull_model::profile_geometry(
+                &document::EntityType::LwPolyline(pline),
+            )
+        else {
+            return Err(invalid(&format!(
+                "loops[{index}] is not a closed planar boundary"
+            )));
+        };
+        plane.get_or_insert(loop_plane);
+        curves.append(&mut pieces);
+    }
+    let plane = plane.expect("at least one loop");
+    let body = ocs_solid::model::planar_region(plane, &curves).ok_or_else(|| {
+        invalid("the loops do not bound a region (self-intersecting, or a hole outside the boundary)")
+    })?;
+    let sat = crate::scene::convert::acis_export::solid_to_sat(&body)
+        .ok_or_else(|| invalid("the region could not be encoded as ACIS"))?;
+    let mut region = document::entities::Region::new();
+    region.point_of_reference =
+        document::types::Vector3::new(plane.origin[0], plane.origin[1], plane.origin[2]);
+    region.wires = crate::scene::model::solid_model::edge_wires(&body);
+    region.set_sat_document(&sat);
+    Ok(document::EntityType::Region(region))
 }

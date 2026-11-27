@@ -3,7 +3,7 @@
 //! implementation of it.
 
 use crate::app::Message;
-use crate::ui::style::chrome;
+use crate::ui::style::{chrome, kit_metrics as km, text as ui_text};
 use iced::advanced::layout::{self, Layout};
 use iced::advanced::widget::{self, Widget};
 use iced::advanced::{mouse, overlay, renderer, Shell};
@@ -31,6 +31,28 @@ enum Entry {
 
 use Entry::{Cmd, Sep, Sub};
 
+/// The Toolbars submenu: each entry shows that ribbon panel as a toolbar
+/// over the drawing, or puts it back. `TOOLBAR` alone lists them all.
+const TOOLBARS: &[Entry] = &[
+    Cmd("Draw", "TOOLBAR draw/Draw", ""),
+    Cmd("Modify", "TOOLBAR draw/Modify", ""),
+    Cmd("Layers", "TOOLBAR draw/Layers", ""),
+    Cmd("Properties", "TOOLBAR draw/Properties", ""),
+    Cmd("Annotation", "TOOLBAR draw/Annotation", ""),
+    Cmd("Block", "TOOLBAR draw/Block", ""),
+    Cmd("Groups", "TOOLBAR draw/Groups", ""),
+    Cmd("Clipboard", "TOOLBAR draw/Clipboard", ""),
+    Cmd("Measure", "TOOLBAR draw/Measure", ""),
+    Sep,
+    Cmd("Text", "TOOLBAR annotate/Text", ""),
+    Cmd("Dimensions", "TOOLBAR annotate/Dimensions", ""),
+    Cmd("Leaders", "TOOLBAR annotate/Leaders", ""),
+    Cmd("Tables", "TOOLBAR annotate/Tables", ""),
+    Sep,
+    Cmd("Navigate", "TOOLBAR view/Navigate", ""),
+    Cmd("Visual Style", "TOOLBAR view/Visual Style", ""),
+];
+
 /// The menus in menu-bar order. The Window menu also lists the open
 /// drawings (see `view`).
 const MENUS: &[(&str, &[Entry])] = &[
@@ -50,6 +72,8 @@ const MENUS: &[(&str, &[Entry])] = &[
             Cmd("Save", "QSAVE", "Ctrl+S"),
             Cmd("Save As...", "SAVEAS", "Ctrl+Shift+S"),
             Cmd("Export...", "EXPORT", ""),
+            Cmd("Export STL", "STLOUT", ""),
+            Cmd("Export STEP AP214", "STEPOUT", ""),
             Cmd("eTransmit...", "ETRANSMIT", ""),
             Sep,
             Cmd("Page Setup Manager...", "PAGESETUP", ""),
@@ -85,6 +109,7 @@ const MENUS: &[(&str, &[Entry])] = &[
             Cmd("Cut", "CUTCLIP", "Ctrl+X"),
             Cmd("Copy", "COPYCLIP", "Ctrl+C"),
             Cmd("Copy with Base Point", "COPYBASE", "Ctrl+Shift+C"),
+            Cmd("Cut with Base Point", "CUTBASE", "Ctrl+Shift+X"),
             Cmd("Copy Link", "COPYLINK", ""),
             Cmd("Paste", "PASTECLIP", "Ctrl+V"),
             Cmd("Paste as Block", "PASTEBLOCK", "Ctrl+Shift+V"),
@@ -130,10 +155,10 @@ const MENUS: &[(&str, &[Entry])] = &[
                     Cmd("Realtime", "PAN", ""),
                     Cmd("Point", "-PAN", ""),
                     Sep,
-                    Cmd("Left", "PAN LEFT", ""),
-                    Cmd("Right", "PAN RIGHT", ""),
-                    Cmd("Up", "PAN UP", ""),
-                    Cmd("Down", "PAN DOWN", ""),
+                    Cmd("Left", "PANLEFT", ""),
+                    Cmd("Right", "PANRIGHT", ""),
+                    Cmd("Up", "PANUP", ""),
+                    Cmd("Down", "PANDOWN", ""),
                 ],
             ),
             Sep,
@@ -150,7 +175,7 @@ const MENUS: &[(&str, &[Entry])] = &[
                     Cmd("3 Viewports", "-VPORTS 3", ""),
                     Cmd("4 Viewports", "-VPORTS 4", ""),
                     Sep,
-                    Cmd("Join", "-VPORTS J", ""),
+                    Cmd("Join", "VPJOIN", ""),
                 ],
             ),
             Cmd("Named Views...", "VIEW", ""),
@@ -196,7 +221,7 @@ const MENUS: &[(&str, &[Entry])] = &[
                     Cmd("Text Window", "TEXTSCR", "F2"),
                 ],
             ),
-            Cmd("Toolbars...", "TOOLBAR", ""),
+            Sub("Toolbars", TOOLBARS),
         ],
     ),
     (
@@ -229,7 +254,7 @@ const MENUS: &[(&str, &[Entry])] = &[
     (
         "Format",
         &[
-            Cmd("Layer...", "LAYER", ""),
+            Cmd("Layer...", "LAYERS", ""),
             Cmd("Layer States Manager...", "LAYERSTATE", ""),
             Cmd("Layer Walk...", "LAYWALK", ""),
             Sub(
@@ -282,11 +307,9 @@ const MENUS: &[(&str, &[Entry])] = &[
             Sub(
                 "Workspaces",
                 &[
-                    Cmd("2D Drafting", "WSCURRENT 2D", ""),
-                    Cmd("3D Modeling", "WSCURRENT 3D", ""),
+                    Cmd("Ribbon", "WSCURRENT RIBBON", ""),
+                    Cmd("Classic", "WSCURRENT CLASSIC", ""),
                     Sep,
-                    Cmd("Save Current As...", "WSSAVE", ""),
-                    Cmd("Workspace Settings...", "WSSETTINGS", ""),
                     Cmd("Customize...", "CUI", ""),
                 ],
             ),
@@ -294,7 +317,7 @@ const MENUS: &[(&str, &[Entry])] = &[
                 "Palettes",
                 &[
                     Cmd("Properties", "PROPERTIES", "Ctrl+1"),
-                    Cmd("Layers", "LAYER", ""),
+                    Cmd("Layers", "LAYERS", ""),
                     Cmd("Design Center", "ADCENTER", "Ctrl+2"),
                     Cmd("Tool Palettes", "TOOLPALETTES", "Ctrl+3"),
                     Cmd("Sheet Set Manager", "SHEETSET", "Ctrl+4"),
@@ -303,12 +326,19 @@ const MENUS: &[(&str, &[Entry])] = &[
                     Cmd("External References", "EXTERNALREFERENCES", ""),
                 ],
             ),
-            Cmd("Toolbars...", "TOOLBAR", ""),
+            Sub("Toolbars", TOOLBARS),
             Cmd("Command Line", "COMMANDLINE", "Ctrl+9"),
             Cmd("Clean Screen", "CLEANSCREEN", "Ctrl+0"),
             Sep,
             Cmd("Spelling", "SPELL", ""),
+            Sep,
+            // Selection (#2611 mockup, Menus): saved filters are in FILTER's
+            // list and the drawing's right-click menu.
             Cmd("Quick Select...", "QSELECT", ""),
+            Cmd("Filter...", "FILTER", ""),
+            Cmd("Select Similar", "SELECTSIMILAR", ""),
+            Cmd("Select All", "SELECTALL", "Ctrl+A"),
+            Sep,
             Sub(
                 "Draw Order",
                 &[
@@ -656,22 +686,23 @@ const MENUS: &[(&str, &[Entry])] = &[
             Cmd("Keyboard Shortcuts", "SHORTCUTS", ""),
             Cmd("Send Feedback", "FEEDBACK", ""),
             Sep,
+            Cmd("Check for Updates...", "CHECKFORUPDATES", ""),
             Cmd("About Open CAD Studio", "ABOUT", ""),
         ],
     ),
 ];
 
-const ENTRY_H: f32 = 22.0;
+const ENTRY_H: f32 = km::MENU_ITEM_H;
 const ICON: f32 = crate::ui::style::ribbon_metrics::SMALL_ICON;
 /// A row's label and the shortcut and aliases at its end.
-const LABEL_SIZE: f32 = 12.0;
-const TAIL_SIZE: f32 = 11.0;
+const LABEL_SIZE: f32 = ui_text::UI;
+const TAIL_SIZE: f32 = ui_text::UI;
 /// Gap between a row's parts, its side padding, the least gap before the
 /// shortcut, and the submenu arrow.
 const ROW_SPACING: f32 = 8.0;
-const ROW_PAD: f32 = 8.0;
+const ROW_PAD: f32 = km::MENU_PAD_X;
 const TAIL_GAP: f32 = 8.0;
-const ARROW: f32 = 8.0;
+const ARROW: f32 = km::CARET;
 /// The menus the Start tab keeps: it has no drawing for the others.
 const START_MENUS: [&str; 3] = ["File", "Window", "Help"];
 
@@ -685,8 +716,18 @@ pub struct MenuContext<'a> {
     pub is_start: bool,
 }
 
-/// The menu bar, one pull-down per menu.
+/// The menu bar, one pull-down per menu, as a row across the window.
 pub fn view<'a>(context: MenuContext<'_>) -> Element<'a, Message> {
+    menus(context, Fill)
+}
+
+/// The menu bar as wide as its menus, for the app's title bar, where the
+/// rest of the row moves the window.
+pub fn view_inline<'a>(context: MenuContext<'_>) -> Element<'a, Message> {
+    menus(context, iced::Length::Shrink)
+}
+
+fn menus<'a>(context: MenuContext<'_>, width: iced::Length) -> Element<'a, Message> {
     let menus = menu_rows(context.aliases);
     let roots = MENUS
         .iter()
@@ -736,18 +777,112 @@ pub fn view<'a>(context: MenuContext<'_>) -> Element<'a, Message> {
             path: Background::Color(chrome::hover(theme)),
             path_border: Border::default(),
         });
-    container(bar)
+    // Where the menus are, for the keyboard menu (Alt+letter) to open under
+    // its title, in the title bar or the row of its own.
+    container(crate::ui::wrap_bar::PosReport::new(MENUS_ID, bar))
         .padding(iced::Padding {
             top: 1.0,
             ..iced::Padding::ZERO
         })
         .height(ROW_H)
-        .width(Fill)
+        .width(width)
         .style(|theme: &Theme| container::Style {
             background: Some(Background::Color(chrome::bar(theme))),
             ..Default::default()
         })
         .into()
+}
+
+/// The menu titles' place on screen, as last drawn.
+pub const MENUS_ID: &str = "menu_bar_menus";
+
+/// The width the menu titles take side by side (as the bar draws them).
+pub fn menus_width(is_start: bool) -> f32 {
+    MENUS
+        .iter()
+        .filter(|(title, _)| !is_start || START_MENUS.contains(title))
+        .map(|(title, _)| title_width(&crate::t!(*title)))
+        .sum()
+}
+
+/// One menu title's width: its text and the padding on both sides.
+fn title_width(label: &str) -> f32 {
+    crate::ui::style::text_metrics::width(label, 12.0, false) + 18.0
+}
+
+/// The menu whose (translated) title starts with `letter`, for Alt+letter,
+/// and where its title sits along the bar.
+pub fn menu_for_letter(letter: char, is_start: bool) -> Option<(usize, f32)> {
+    let letter = letter.to_uppercase().next()?;
+    let mut x = 0.0;
+    for (index, (title, _)) in MENUS.iter().enumerate() {
+        if is_start && !START_MENUS.contains(title) {
+            continue;
+        }
+        let label = crate::t!(*title).into_owned();
+        if label.chars().next().and_then(|c| c.to_uppercase().next()) == Some(letter) {
+            return Some((index, x));
+        }
+        x += title_width(&label);
+    }
+    None
+}
+
+/// Menu `index` as a keyboard-driven shortcut menu: its commands, its
+/// submenus (deeper levels flattened into them), every row with a letter.
+pub fn keyboard_menu(
+    index: usize,
+    aliases: &rustc_hash::FxHashMap<String, String>,
+    open: Option<crate::ui::popup::context_menu::SubmenuId>,
+) -> Option<crate::ui::popup::context_menu::ContextMenu> {
+    use crate::ui::popup::context_menu::{menu_line_item, ContextMenu, MenuRow, SubmenuId};
+    let menus = menu_rows(aliases);
+    let rows = menus.get(index)?;
+    fn item(row: &Row) -> Option<crate::ui::popup::context_menu::MenuItem> {
+        let Row::Cmd {
+            icon,
+            label,
+            tail,
+            on_press,
+        } = row
+        else {
+            return None;
+        };
+        let line = match on_press.as_deref() {
+            Some(Message::MenuCommand(line)) => Some(line.clone()),
+            _ => None,
+        };
+        Some(menu_line_item(label.clone(), line, tail.clone(), *icon))
+    }
+    fn flatten(rows: &[Row], out: &mut Vec<crate::ui::popup::context_menu::MenuItem>) {
+        for row in rows {
+            match row {
+                Row::Sub(_, inner) => flatten(inner, out),
+                _ => out.extend(item(row)),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (n, row) in rows.iter().enumerate() {
+        match row {
+            Row::Sep => out.push(MenuRow::Separator),
+            Row::Sub(label, inner) => {
+                let id = SubmenuId::MenuBar(n as u16);
+                let mut items = Vec::new();
+                flatten(inner, &mut items);
+                out.push(MenuRow::Submenu {
+                    id,
+                    label: label.clone(),
+                    icon: None,
+                    items,
+                    open: open == Some(id),
+                });
+            }
+            _ => out.extend(item(row).map(MenuRow::Item)),
+        }
+    }
+    crate::ui::popup::context_menu::give_mnemonics(&mut out);
+    Some(ContextMenu::from_rows(out))
 }
 
 /// The rows of every menu, in `MENUS` order: built again only when the
@@ -1050,24 +1185,9 @@ fn entry_style(theme: &Theme, status: button::Status, submenu: bool) -> button::
     }
 }
 
-/// A line one physical pixel high, with 2 px above and below and 4 px at
-/// the sides: a logical pixel would draw one or two pixels high at a
-/// fractional scale.
+/// The kit menu's separator line.
 fn separator<'a>() -> Element<'a, Message> {
-    container(
-        container(
-            Space::new()
-                .width(Fill)
-                .height(crate::ui::icons::hairline()),
-        )
-        .style(|theme: &Theme| container::Style {
-            background: Some(Background::Color(chrome::border(theme))),
-            ..Default::default()
-        }),
-    )
-    .padding([2, 4])
-    .width(Fill)
-    .into()
+    crate::ui::kit::menu::entry(crate::ui::kit::menu::Item::Separator)
 }
 
 /// A menu title on the bar: `tab_text`, and `strong` on a `hover` fill
@@ -1227,37 +1347,26 @@ impl<'a> From<Title<'a>> for Element<'a, Message> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, MENUS};
+    use super::MENUS;
 
-    fn commands(entries: &'static [Entry], out: &mut Vec<&'static str>) {
-        for entry in entries {
-            match *entry {
-                Entry::Cmd(_, line, _) => out.push(line.split_whitespace().next().unwrap()),
-                Entry::Sep => {}
-                Entry::Sub(_, entries) => commands(entries, out),
-            }
-        }
-    }
-
-    /// Lists the menu commands OCS's command table does not know: a to-do
-    /// list, not a failure. Running one reports it on the command line.
     #[test]
-    fn menu_commands_ocs_does_not_have_yet() {
-        let known = crate::command::all_registered_command_names();
-        let mut all = Vec::new();
-        for (_, entries) in MENUS {
-            commands(entries, &mut all);
-        }
-        let mut missing: Vec<_> = all
-            .into_iter()
-            .filter(|command| !known.iter().any(|k| k.eq_ignore_ascii_case(command)))
-            .collect();
-        missing.sort_unstable();
-        missing.dedup();
-        println!(
-            "Menu commands OCS does not have yet ({}):\n{}",
-            missing.len(),
-            missing.join("\n")
+    fn the_title_bar_menus_leave_the_rest_of_the_row_free() {
+        use iced::Length;
+        let aliases = rustc_hash::FxHashMap::default();
+        let context = || super::MenuContext {
+            drawings: Vec::new(),
+            aliases: &aliases,
+            is_start: false,
+        };
+        // In the title bar the menus take their own width, so the rest of
+        // the row still moves the window; the row of its own spans it.
+        assert_eq!(
+            super::view_inline(context()).as_widget().size().width,
+            Length::Shrink
+        );
+        assert_eq!(
+            super::view(context()).as_widget().size().width,
+            Length::Fill
         );
     }
 
@@ -1281,5 +1390,17 @@ mod tests {
                 "Help"
             ]
         );
+    }
+
+    #[test]
+    fn the_edit_menu_has_cut_with_base_point() {
+        let (_, edit) = MENUS
+            .iter()
+            .find(|(title, _)| *title == "Edit")
+            .expect("Edit menu");
+        assert!(edit.iter().any(|entry| matches!(
+            entry,
+            super::Entry::Cmd("Cut with Base Point", "CUTBASE", "Ctrl+Shift+X")
+        )));
     }
 }

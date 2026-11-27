@@ -13,10 +13,10 @@ pub fn tool() -> ToolDef {
 
 // ── CadCommand implementation ─────────────────────────────────────────────
 
-use codec::Handle;
+use document::Handle;
 use glam::DVec3;
 
-use crate::command::{CadCommand, CmdResult, SelectionHoverPreview};
+use crate::command::{CadCommand, CmdOption, CmdResult, SelectionHoverPreview};
 use crate::scene::model::wire_model::WireModel;
 use crate::scene::Scene;
 
@@ -45,6 +45,14 @@ impl MatchPropCommand {
     fn phase1_done(&self) -> bool {
         !self.src.is_null()
     }
+
+    /// The source is set: the active settings line comes before the
+    /// destination prompt.
+    fn source_taken() -> CmdResult {
+        CmdResult::ReportMeasurement(crate::entities::match_props::active_settings_line(
+            crate::entities::match_props::match_mode(),
+        ))
+    }
 }
 
 impl CadCommand for MatchPropCommand {
@@ -56,13 +64,18 @@ impl CadCommand for MatchPropCommand {
         if !self.phase1_done() {
             crate::t!("MATCHPROP  Select source object:").into_owned()
         } else {
-            crate::t!("MATCHPROP  Select destination object(s):").into_owned()
+            crate::t!("MATCHPROP  Select destination object(s) or [Settings]:").into_owned()
         }
     }
 
     // ── Phase 1: single entity pick ───────────────────────────────────────
 
     fn needs_entity_pick(&self) -> bool {
+        !self.phase1_done()
+    }
+
+    /// A typed coordinate at the source prompt picks the object there.
+    fn typed_point_picks_entity(&self) -> bool {
         !self.phase1_done()
     }
 
@@ -86,7 +99,7 @@ impl CadCommand for MatchPropCommand {
             return CmdResult::NeedPoint; // nothing hit, keep waiting
         }
         self.src = handle;
-        CmdResult::NeedPoint // move to phase 2 (selection gathering)
+        Self::source_taken() // move to phase 2 (selection gathering)
     }
 
     // ── Phase 2: destination selection gathering ──────────────────────────
@@ -103,6 +116,25 @@ impl CadCommand for MatchPropCommand {
             dest: handles,
             src: self.src,
         }
+    }
+
+    fn options(&self) -> Vec<CmdOption> {
+        if self.phase1_done() {
+            vec![CmdOption::new(crate::t!("Settings").as_ref(), "S")]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn wants_text_input(&self) -> bool {
+        self.phase1_done()
+    }
+
+    /// S / Settings opens the Property Settings window over the command.
+    fn on_text_input(&mut self, text: &str) -> Option<CmdResult> {
+        let word = text.trim().trim_start_matches('_').to_ascii_uppercase();
+        (self.phase1_done() && !word.is_empty() && "SETTINGS".starts_with(word.as_str()))
+            .then_some(CmdResult::OpenMatchPropSettings(self.src))
     }
 
     fn selection_hover_preview_enabled(&self) -> bool {
@@ -130,6 +162,11 @@ impl CadCommand for MatchPropCommand {
                     .wires
                     .extend(scene.matchprop_target_glow_wires(&wires));
                 preview.wires.append(&mut wires);
+                // The restyled fill replaces the target's own: hide the
+                // original so its old pattern does not show through.
+                if !hatches.is_empty() {
+                    preview.hidden.push(target);
+                }
                 preview.hatches = hatches;
             }
         }
@@ -139,7 +176,7 @@ impl CadCommand for MatchPropCommand {
     fn on_enter(&mut self) -> CmdResult {
         if !self.phase1_done() && !self.last.is_null() {
             self.src = self.last;
-            return CmdResult::NeedPoint;
+            return Self::source_taken();
         }
         CmdResult::Cancel
     }
@@ -157,3 +194,69 @@ impl CadCommand for MatchPropCommand {
 inventory::submit!(crate::command::CommandRegistration {
     names: &["MATCHPROP"]
 }); // MatchPropCommand
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use document::entities::{BoundaryEdge, BoundaryPath, Hatch, PolylineEdge};
+    use document::types::Vector2;
+    use document::EntityType;
+
+    fn square_hatch(x0: f64, name: &str, scale: f64) -> EntityType {
+        let mut hatch = Hatch::new();
+        hatch.is_solid = false;
+        hatch.pattern.name = name.to_string();
+        hatch.pattern_scale = scale;
+        let mut path = BoundaryPath::new();
+        path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
+            [[x0, 0.0], [x0 + 10.0, 0.0], [x0 + 10.0, 10.0], [x0, 10.0]]
+                .into_iter()
+                .map(|p| Vector2::new(p[0], p[1]))
+                .collect(),
+            true,
+        )));
+        hatch.paths.push(path);
+        EntityType::Hatch(Box::new(hatch))
+    }
+
+    fn two_hatches() -> (Scene, Handle, Handle) {
+        let mut scene = Scene::new();
+        let left = scene.add_entity(square_hatch(0.0, "AR-CONC", 2.0));
+        let right = scene.add_entity(square_hatch(20.0, "ANSI31", 1.0));
+        (scene, left, right)
+    }
+
+    #[test]
+    fn source_phase_has_no_property_preview() {
+        let (scene, left, right) = two_hatches();
+        let cmd = MatchPropCommand::new(Handle::NULL);
+        assert!(!cmd.selection_hover_preview_enabled());
+        assert!(cmd.selection_hover_preview(&scene, Some(right)).is_none());
+        // Hover during the source pick only highlights the hovered object.
+        assert!(cmd.entity_pick_acquire_previews(&scene, right).len() > 0);
+        let _ = left;
+    }
+
+    #[test]
+    fn destination_hover_previews_target_with_source_pattern_and_hides_original() {
+        let (scene, left, right) = two_hatches();
+        let cmd = MatchPropCommand::new(left);
+        let preview = cmd
+            .selection_hover_preview(&scene, Some(right))
+            .expect("destination phase previews");
+        assert_eq!(preview.hatches.len(), 1, "only the destination is overlaid");
+        assert_eq!(preview.hatches[0].entity, Some(right));
+        assert_eq!(preview.hatches[0].name, "AR-CONC");
+        assert_eq!(preview.hidden, vec![right], "original fill must not show through");
+    }
+
+    #[test]
+    fn destination_phase_without_hover_or_over_source_overlays_nothing() {
+        let (scene, left, _) = two_hatches();
+        let cmd = MatchPropCommand::new(left);
+        let none = cmd.selection_hover_preview(&scene, None).unwrap();
+        assert!(none.hatches.is_empty() && none.hidden.is_empty());
+        let on_source = cmd.selection_hover_preview(&scene, Some(left)).unwrap();
+        assert!(on_source.hatches.is_empty() && on_source.hidden.is_empty());
+    }
+}

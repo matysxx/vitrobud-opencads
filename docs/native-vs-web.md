@@ -28,8 +28,9 @@ crates reach `vtkio → xz2 → lzma-sys` — a C library that cannot cross-comp
 to `wasm32` — so the web build dropped a `solid3d` feature and the Model tab,
 solid tessellation and ACIS import all did nothing there.
 
-The kernel is now opencadkernel, which is pure Rust and has no C dependency at
-all, so none of that applies and the feature is gone. The web build makes
+The current solid operations use Solidcore through local integration crates,
+with no native C dependency on the browser path, so none of that applies and
+the old feature gate is gone. The web build makes
 primitives, runs booleans, draws ACIS solids read from a file and writes them
 back out as exact geometry, exactly as the desktop build does.
 
@@ -63,6 +64,14 @@ text, images) draws normally.
   browser download (a Blob + a programmatic `<a download>` click — no
   intermediate "click to download" link). The unsaved-changes prompt's *Save*
   routes through the same dialog on the web.
+- **Archive / eTransmit**: desktop `ARCHIVE` copies and rewrites the last-saved
+  drawing and its dependencies into a folder; desktop `ETRANSMIT` writes a ZIP
+  beside it. Both web commands serialize the rewritten current document and
+  download a ZIP. A persisted option selects source-folder preservation,
+  type-based folders, or one flat layout on every platform. Browser packages use
+  only original dependency bytes registered in that session and report unavailable resources
+  in `ETRANSMIT.txt`; custom SHX/big-font, external linetype, and point-cloud
+  bytes are not currently retained on the web.
 - There is no persistent filesystem path on the web, so a name-only path stands
   in for document tracking.
 

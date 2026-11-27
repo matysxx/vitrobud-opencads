@@ -9,8 +9,8 @@
 //
 // Workflow: select objects then press Enter to join.
 
-use codec::types::{Vector2, Vector3};
-use codec::{EntityType, Handle};
+use document::types::{Vector2, Vector3};
+use document::{EntityType, Handle};
 use glam::DVec3;
 
 use crate::command::{CadCommand, CmdResult};
@@ -28,6 +28,12 @@ pub struct JoinCommand {
     /// source instead.
     needs_supported: bool,
 }
+impl Default for JoinCommand {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl JoinCommand {
     pub fn new() -> Self {
         Self {
@@ -74,6 +80,7 @@ impl CadCommand for JoinCommand {
             }
             None => t!("JOIN  Select objects to join:").into_owned(),
             Some(EntityType::Arc(_)) => t!("JOIN  Select arcs to join to source or [cLose]:").into_owned(),
+            Some(EntityType::Line(_)) => t!("JOIN  Select lines to join to source:").into_owned(),
             Some(_) => t!("JOIN  Select objects to join to source:").into_owned(),
         }
     }
@@ -93,11 +100,11 @@ impl CadCommand for JoinCommand {
     fn on_text_input(&mut self, text: &str) -> Option<CmdResult> {
         if matches!(text.trim().to_ascii_uppercase().as_str(), "L" | "CLOSE") {
             if let Some((handle, EntityType::Arc(arc))) = &self.source {
-                let mut circle = codec::entities::Circle::new();
+                let mut circle = document::entities::Circle::new();
                 circle.common = arc.common.clone();
                 circle.common.handle = Handle::NULL;
-                circle.center = arc.center.clone();
-                circle.normal = arc.normal.clone();
+                circle.center = arc.center;
+                circle.normal = arc.normal;
                 circle.radius = arc.radius;
                 circle.thickness = arc.thickness;
                 return Some(CmdResult::ReplaceMany(
@@ -208,7 +215,7 @@ pub fn join_to_source(
             let next = match (&result, *candidate) {
                 (EntityType::Line(a), EntityType::Line(b)) => {
                     let point = |p: &Vector3| [p.x, p.y, p.z];
-                    kernel::space::source_join::join_collinear_lines(
+                    ocs_geom::space::source_join::join_collinear_lines(
                         [point(&a.start), point(&a.end)],
                         [point(&b.start), point(&b.end)],
                         JOIN_EPS,
@@ -221,7 +228,7 @@ pub fn join_to_source(
                     })
                 }
                 (EntityType::Arc(a), EntityType::Arc(b)) => {
-                    let data = |a: &codec::entities::Arc| {
+                    let data = |a: &document::entities::Arc| {
                         (
                             [a.center.x, a.center.y, a.center.z],
                             [a.normal.x, a.normal.y, a.normal.z],
@@ -229,13 +236,13 @@ pub fn join_to_source(
                             [a.start_angle, a.end_angle],
                         )
                     };
-                    kernel::space::source_join::join_cocircular_arcs(data(a), data(b), JOIN_EPS)
+                    ocs_geom::space::source_join::join_cocircular_arcs(data(a), data(b), JOIN_EPS)
                         .map(|span| {
                             if span[1] - span[0] >= std::f64::consts::TAU {
-                                let mut circle = codec::entities::Circle::new();
+                                let mut circle = document::entities::Circle::new();
                                 circle.common = a.common.clone();
-                                circle.center = a.center.clone();
-                                circle.normal = a.normal.clone();
+                                circle.center = a.center;
+                                circle.normal = a.normal;
                                 circle.radius = a.radius;
                                 circle.thickness = a.thickness;
                                 EntityType::Circle(circle)
@@ -248,12 +255,12 @@ pub fn join_to_source(
                         })
                 }
                 (EntityType::Spline(source), candidate) => {
-                    let curve = |s: &codec::entities::Spline| {
+                    let curve = |s: &document::entities::Spline| {
                         if s.flags.closed || s.flags.periodic {
                             return None;
                         }
                         if s.control_points.is_empty() && s.fit_points.len() >= 2 {
-                            use kernel::space::{NurbsCurve3, Parameterization};
+                            use ocs_geom::space::{NurbsCurve3, Parameterization};
                             let points: Vec<_> = s
                                 .fit_points
                                 .iter()
@@ -281,7 +288,7 @@ pub fn join_to_source(
                         } else {
                             s.weights.clone()
                         };
-                        kernel::space::NurbsCurve3::new_strict(
+                        ocs_geom::space::NurbsCurve3::new_strict(
                             s.degree as usize,
                             s.control_points.iter().map(|p| [p.x, p.y, p.z]).collect(),
                             s.knots.clone(),
@@ -291,7 +298,7 @@ pub fn join_to_source(
                     curve(source).and_then(|a| {
                         let b = match candidate {
                             EntityType::Spline(s) => curve(s),
-                            EntityType::Line(line) => kernel::space::source_join::line_as_nurbs(
+                            EntityType::Line(line) => ocs_geom::space::source_join::line_as_nurbs(
                                 [
                                     [line.start.x, line.start.y, line.start.z],
                                     [line.end.x, line.end.y, line.end.z],
@@ -301,7 +308,7 @@ pub fn join_to_source(
                             _ => None,
                         }?;
                         let joined =
-                            kernel::space::source_join::join_nurbs_curves(&a, &b, JOIN_EPS)?;
+                            ocs_geom::space::source_join::join_nurbs_curves(&a, &b, JOIN_EPS)?;
                         let mut spline = source.clone();
                         spline.degree = joined.degree() as i32;
                         spline.control_points = joined
@@ -316,7 +323,7 @@ pub fn join_to_source(
                         spline.dwg_flags1 &= !1;
                         spline.dxf_flags &= !(32 | 1024);
                         spline.flags.planar =
-                            kernel::space::are_coplanar(joined.control_points(), &[]);
+                            ocs_geom::space::are_coplanar(joined.control_points(), &[]);
                         spline.begin_tangent = Vector3::new(0.0, 0.0, 0.0);
                         spline.end_tangent = Vector3::new(0.0, 0.0, 0.0);
                         Some(EntityType::Spline(spline))
@@ -455,12 +462,12 @@ fn segs_of(e: &EntityType) -> Option<Vec<Seg>> {
             if normal.x.abs() > 1e-12 || normal.y.abs() > 1e-12 {
                 return None;
             }
-            let kernel::geom2d::Curve::Polyline(curve) =
+            let ocs_geom::geom2d::Curve::Polyline(curve) =
                 crate::entities::curve::entity_curve_xy(&EntityType::Polyline2D(p.clone()))?
             else {
                 return None;
             };
-            let z = crate::entities::curve::ocs_plane(p.normal.clone(), p.elevation).origin[2];
+            let z = crate::entities::curve::ocs_plane(p.normal, p.elevation).origin[2];
             Some(
                 curve
                     .vertices
@@ -545,11 +552,13 @@ fn endpoints(entity: &EntityType) -> Option<Vec<DVec3>> {
 }
 
 fn join_touching(entities: &[(Handle, &EntityType)]) -> Option<(Vec<Handle>, Vec<EntityType>)> {
-    if let Some(joined) = join_chain(entities) {
+    if let Some(joined) = join_chain(entities, true) {
         return Some(joined);
     }
-    let ends: Vec<Option<Vec<DVec3>>> =
-        entities.iter().map(|(_, entity)| endpoints(entity)).collect();
+    let ends: Vec<Option<Vec<DVec3>>> = entities
+        .iter()
+        .map(|(_, entity)| endpoints(entity))
+        .collect();
     fn root(group: &mut [usize], mut index: usize) -> usize {
         while group[index] != index {
             group[index] = group[group[index]];
@@ -585,7 +594,7 @@ fn join_touching(entities: &[(Handle, &EntityType)]) -> Option<(Vec<Handle>, Vec
     }
     let (mut removed, mut merged) = (Vec::new(), Vec::new());
     for chain in chains.values().filter(|chain| chain.len() < entities.len()) {
-        if let Some((gone, made)) = join_chain(chain) {
+        if let Some((gone, made)) = join_chain(chain, false) {
             removed.extend(gone);
             merged.extend(made);
         }
@@ -599,7 +608,12 @@ fn join_touching(entities: &[(Handle, &EntityType)]) -> Option<(Vec<Handle>, Vec
 /// becomes an `LwPolyline` (arcs kept as bulges); a chain with varying Z
 /// becomes a `Polyline3D` (straight segments only). `None` when the
 /// selection isn't a single connected chain or holds an unsupported entity.
-fn join_chain(entities: &[(Handle, &EntityType)]) -> Option<(Vec<Handle>, Vec<EntityType>)> {
+/// `whole` is false for one chain of a larger selection: the reference then
+/// converts even a collinear run to a polyline.
+fn join_chain(
+    entities: &[(Handle, &EntityType)],
+    whole: bool,
+) -> Option<(Vec<Handle>, Vec<EntityType>)> {
     if entities.len() < 2 {
         return None;
     }
@@ -639,7 +653,8 @@ fn join_chain(entities: &[(Handle, &EntityType)]) -> Option<(Vec<Handle>, Vec<En
     let planar = verts.iter().all(|(p, _)| (p.z - z0).abs() <= JOIN_EPS);
 
     // An open run of collinear straight segments collapses back to one Line.
-    if !closed
+    if whole
+        && !closed
         && !has_arc
         && chain
             .iter()
@@ -650,7 +665,7 @@ fn join_chain(entities: &[(Handle, &EntityType)]) -> Option<(Vec<Handle>, Vec<En
         )
         && is_collinear(&verts)
     {
-        let mut line = codec::entities::Line::new();
+        let mut line = document::entities::Line::new();
         line.common = common;
         line.common.handle = Handle::NULL;
         line.start = v3(verts.first().unwrap().0);
@@ -665,11 +680,11 @@ fn join_chain(entities: &[(Handle, &EntityType)]) -> Option<(Vec<Handle>, Vec<En
             return None;
         }
         let flipped = thickness != 0.0 && normal.z < 0.0;
-        let lw_verts: Vec<codec::entities::LwVertex> = verts
+        let lw_verts: Vec<document::entities::LwVertex> = verts
             .iter()
             .enumerate()
             .map(|(index, (p, bulge))| {
-                let mut v = codec::entities::LwVertex::new(Vector2::new(
+                let mut v = document::entities::LwVertex::new(Vector2::new(
                     if flipped { -p.x } else { p.x },
                     p.y,
                 ));
@@ -689,7 +704,7 @@ fn join_chain(entities: &[(Handle, &EntityType)]) -> Option<(Vec<Handle>, Vec<En
                 v
             })
             .collect();
-        let mut pl = codec::entities::LwPolyline::new();
+        let mut pl = document::entities::LwPolyline::new();
         pl.common = common;
         pl.common.handle = Handle::NULL;
         pl.vertices = lw_verts;
@@ -701,21 +716,21 @@ fn join_chain(entities: &[(Handle, &EntityType)]) -> Option<(Vec<Handle>, Vec<En
         }
         if let EntityType::Polyline2D(source) = entities[0].1 {
             let mut polyline = source.clone();
-            let input = crate::entities::curve::ocs_plane(pl.normal.clone(), pl.elevation);
-            let output = crate::entities::curve::ocs_plane(source.normal.clone(), source.elevation);
+            let input = crate::entities::curve::ocs_plane(pl.normal, pl.elevation);
+            let output = crate::entities::curve::ocs_plane(source.normal, source.elevation);
             polyline.vertices = pl
                 .vertices
                 .iter()
                 .map(|vertex| {
                     let point =
                         output.project(input.point_at([vertex.location.x, vertex.location.y]))?;
-                    let mut result = codec::entities::polyline::Vertex2D::new(Vector3::new(
+                    let mut result = document::entities::polyline::Vertex2D::new(Vector3::new(
                         point[0],
                         point[1],
                         source.elevation,
                     ));
-                    result.bulge = if kernel::space::Vec3::from(input.normal()?)
-                        .dot(kernel::space::Vec3::from(output.normal()?))
+                    result.bulge = if ocs_geom::space::Vec3::from(input.normal()?)
+                        .dot(ocs_geom::space::Vec3::from(output.normal()?))
                         < 0.0
                     {
                         -vertex.bulge
@@ -754,12 +769,12 @@ fn join_chain(entities: &[(Handle, &EntityType)]) -> Option<(Vec<Handle>, Vec<En
     if thickness != 0.0 {
         return None;
     }
-    let mut pl = codec::entities::Polyline3D::new();
+    let mut pl = document::entities::Polyline3D::new();
     pl.common = common;
     pl.common.handle = Handle::NULL;
     pl.vertices = verts
         .iter()
-        .map(|(p, _)| codec::entities::Vertex3DPolyline::new(v3(*p)))
+        .map(|(p, _)| document::entities::Vertex3DPolyline::new(v3(*p)))
         .collect();
     if closed {
         pl.close();
@@ -817,8 +832,8 @@ fn stitch(mut segs: Vec<Seg>) -> Option<(Vec<Seg>, bool)> {
 #[cfg(test)]
 mod join_tests {
     use super::*;
-    use codec::entities::{Line as LineEnt, LwVertex};
-    use codec::Handle;
+    use document::entities::{Line as LineEnt, LwVertex};
+    use document::Handle;
 
     fn line(x0: f64, y0: f64, x1: f64, y1: f64, thickness: f64) -> EntityType {
         let mut l = LineEnt::new();
@@ -829,7 +844,7 @@ mod join_tests {
     }
 
     fn lw_2pts(p0: (f64, f64), p1: (f64, f64), thickness: f64) -> EntityType {
-        let mut pl = codec::entities::LwPolyline::new();
+        let mut pl = document::entities::LwPolyline::new();
         pl.vertices = vec![
             LwVertex::new(Vector2::new(p0.0, p0.1)),
             LwVertex::new(Vector2::new(p1.0, p1.1)),
@@ -917,7 +932,10 @@ mod join_tests {
     // Collinear lines with a gap join into one line spanning it (#2017).
     #[test]
     fn collinear_lines_join_across_a_gap() {
-        let (e1, e2) = (line(0.0, 0.0, 4.0, 0.0, 0.0), line(7.0, 0.0, 10.0, 0.0, 0.0));
+        let (e1, e2) = (
+            line(0.0, 0.0, 4.0, 0.0, 0.0),
+            line(7.0, 0.0, 10.0, 0.0, 0.0),
+        );
         let pairs = [(Handle::new(1), &e1), (Handle::new(2), &e2)];
         let (removed, out) = join_entities(&pairs).expect("gap joins");
         assert_eq!(removed.len(), 2);
@@ -957,7 +975,7 @@ mod join_tests {
     fn source_join_elevates_splines_and_clears_fit_representation() {
         let source_handle = Handle::new(21);
         let candidate_handle = Handle::new(22);
-        let mut source = codec::entities::Spline::new();
+        let mut source = document::entities::Spline::new();
         source.common.handle = source_handle;
         source.degree = 1;
         source.control_points = vec![Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)];
@@ -965,7 +983,7 @@ mod join_tests {
         source.fit_points = vec![Vector3::new(0.0, 0.0, 0.0)];
         source.dwg_flags1 = 1;
         source.dxf_flags = 32 | 1024;
-        let mut candidate = codec::entities::Spline::new();
+        let mut candidate = document::entities::Spline::new();
         candidate.degree = 3;
         candidate.control_points = vec![
             Vector3::new(1.0, 0.0, 0.0),
@@ -995,7 +1013,7 @@ mod join_tests {
     #[test]
     fn arc_source_accepts_the_typed_close_option() {
         let handle = Handle::new(31);
-        let mut arc = codec::entities::Arc::new();
+        let mut arc = document::entities::Arc::new();
         arc.common.handle = handle;
         arc.center = Vector3::new(2.0, 3.0, 4.0);
         arc.radius = 5.0;

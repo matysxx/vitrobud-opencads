@@ -4,9 +4,9 @@
 //! can label post-R12 structures as AC1009.  Keep this path isolated until the
 //! version-aware implementation is accepted by the upstream CAD codec.
 
-use codec::entities::{EntityCommon, EntityType};
-use codec::types::{BoundingBox3D, Color, Vector3};
-use codec::CadDocument;
+use document::entities::{EntityCommon, EntityType};
+use document::types::{BoundingBox3D, Color, Vector3};
+use document::CadDocument;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
@@ -171,7 +171,7 @@ pub fn export_to_file(
     let (bytes, report) = export_to_bytes(document)?;
     let temp = path.with_extension(format!("dxf.ocs-r12-{}-tmp", std::process::id()));
     std::fs::write(&temp, bytes).map_err(|error| error.to_string())?;
-    if let Err(error) = super::replace_save_file(&temp, path) {
+    if let Err(error) = super::replace_save_file(&temp, path, false) {
         let _ = std::fs::remove_file(&temp);
         return Err(error.to_string());
     }
@@ -357,7 +357,7 @@ fn write_common<W: std::io::Write>(
     common: &EntityCommon,
 ) -> Result<(), String> {
     writer.write_string(8, if common.layer.trim().is_empty() { "0" } else { &common.layer })?;
-    if !matches!(common.color, codec::types::Color::ByLayer) {
+    if !matches!(common.color, document::types::Color::ByLayer) {
         writer.write_color(62, common.color)?;
     }
     if is_r12_linetype(&common.linetype)

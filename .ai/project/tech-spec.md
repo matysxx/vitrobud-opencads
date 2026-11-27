@@ -11,14 +11,15 @@
 - Upstream container/Compose definition: none
 - Upstream web deployment: static GitHub Pages artifact
 
-The integrated upstream baseline is Open CAD Studio `2026.44.0` at revision
-`03e4c1324021afe183e44dd4149de7bff135fa6a` (reviewed 2026-11-04). The exact Git
+The integrated upstream baseline is Open CAD Studio `2026.47.0` at revision
+`5eb21f0389f1a9f9a93f39c61cf12b4a893abece` (reviewed 2026-11-27). The exact Git
 revision identifies the build independently of the release version string.
-The application now imports its renamed libraries as `codec`, `kernel`,
-`kernel-constraints`, and `graph`. The `codec` alias now refers to package
-`opencaddocument`; the lockfile pins it at `2f2931689b0c17902ae5c8e77d96569e93d48b49`,
-`opencadkernel` at `c4a13af3ad9550647abe077de15bb5a49c1eb0d3`, and
-`opencadgraph` at `5e4dc20c50d1280bed312598fb757ecf71513b54`.
+The application imports its drawing database as `document` (package
+`opencaddocument`, lockfile revision `b5925f27edda425f936a3469b756ecdb36c10445`)
+and its graph as `graph` (`5e4dc20c50d1280bed312598fb757ecf71513b54`).
+Solid modeling now uses Solidcore (`8d1db50` in `Cargo.toml`), with local
+`ocs_geom`, `ocs_constraints`, and `ocs_solid` crates; the old `codec` and
+`opencadkernel` aliases no longer describe this baseline.
 The container builder must install the exact `wasm-bindgen-cli` version selected
 in `Cargo.lock`; for this baseline that version remains `0.2.108`. The verified
 builder baseline remains the official `rust:1.92.0-bookworm` image; the new
@@ -57,9 +58,8 @@ revision's release build must pass on Debian before rollout is accepted.
 
 ## Important web limitations
 
-Upstream v0.9.5 retired the native-only `solid3d` feature gate and moved solid
-geometry to the pure-Rust kernel, so the web build now includes kernel-backed
-solid modeling. Browser file access, printing, native plugins, external
+The web build includes Rust solid modeling through the current Solidcore
+integration. Browser file access, printing, native plugins, external
 processes, and some platform integrations remain different from desktop; keep
 the private web runtime documentation aligned with `docs/native-vs-web.md`.
 Upstream now explicitly selects the WebGL2 renderer for the browser build,
@@ -67,8 +67,11 @@ avoiding the unstable WebGPU path previously observed in Safari and affected
 Chromium adapters.
 
 Ordinary SAVE/autosave can serialize in the worker via `ocs_save`, with an inline
-fallback. `EXPORTDXFR12` remains the separate ASCII writer with unchanged
-restrictions. Browser recovery/PWA caches are not server storage or host backups.
+fallback; upstream also offloads additional file reads from the UI loop.
+`EXPORTDXFR12` remains the separate ASCII writer with unchanged restrictions.
+The upstream `?embed=1` path skips service-worker registration; it does not
+provide a Nextcloud integration or server-side CAD storage. Browser recovery/PWA
+caches are not server storage or host backups.
 See `docs/browser-updates.md` before refreshing an active editing session.
 
 ## Repository target structure

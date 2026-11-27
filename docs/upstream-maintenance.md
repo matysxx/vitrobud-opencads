@@ -1,7 +1,8 @@
 # Upstream maintenance
 
-The 2026.44.0 review included new codec/kernel pins, a macOS-15 CI runner,
-and expanded native release matrices. Keep the fork's no-automatic-release
+The 2026.47.0 review includes the `document` alias for `opencaddocument`,
+Solidcore geometry, modularized app message/update dispatch, expanded browser
+worker file I/O, and the `?embed=1` bridge. Keep the fork's no-automatic-release
 guard, explicit R12 regression target, and private-web analytics exclusion
 when adapting these changes. CI validates code; machine importer compatibility
 still requires separate acceptance.
@@ -35,14 +36,18 @@ ancestry rather than squashing the synchronization.
 - Keep the container build at the root application URL `/` using `web-app.html`.
 - Keep the external analytics loader out of that private web entry; review new
   remote scripts at each merge and run the packaging privacy regression test.
-- Review the `codec` alias against `opencaddocument` API changes; ordinary SAVE
-  uses converters while the dedicated R12 writer remains separate.
+- Review the `document` alias against `opencaddocument` API changes; ordinary
+  SAVE uses converters while the dedicated R12 writer remains separate.
 - Preserve WebGL2 and the separate `EXPORTDXFR12` command, writer, and tests.
-- Keep R12 handlers isolated from the large central update stack frame.
-- Verify renamed codec APIs against the R12 output regression tests.
+- Keep R12 handlers in `src/app/update/file/dxf_r12.rs` and dispatch/message
+  variants in upstream's modular app structure.
+- Verify renamed document APIs against the R12 output regression tests.
 - Register fork test targets explicitly when upstream disables auto-discovery.
-- Preserve the weekly-release repository guard and rootless runtime scripts.
+- Preserve the weekly-release and wiki-publisher repository guards and
+  rootless runtime scripts.
 - Match `wasm-bindgen-cli` to `Cargo.lock`; review builder compatibility.
+- Review upstream `?embed=1` and its service-worker bypass before any future
+  embedding integration; this update does not connect a cloud drive.
 - Update the technical specification when dependencies or web behavior change.
 - Confirm private configuration, drawings, local wiki, and runtime state are
   excluded from Git and the container build context.

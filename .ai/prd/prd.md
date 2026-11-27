@@ -8,6 +8,9 @@
 
 ## Current tasks
 
+- `OCSSTACK-26` — Sync reviewed upstream revision `5eb21f038` while preserving the private web stack
+  (`26-upstream-sync-5eb21f038/`)
+
 - `OCSSTACK-25` — Sync reviewed upstream revision `03e4c132`
   (`25-upstream-sync-03e4c132/`)
 

@@ -358,15 +358,21 @@ impl Ribbon {
         } else {
             (TO_SIDE_ICON, crate::tr!("ribbon-menu", "float-title-side"))
         };
-        iced::widget::row![
-            hover_button(
-                RETURN_ICON,
-                crate::tr!("ribbon-menu", "return-to-ribbon"),
-                FloatMsg::Return(key.clone()),
-            ),
-            hover_button(toggle, tip, FloatMsg::ToggleOrientation(key)),
-        ]
-        .spacing(metrics::FLOAT_HOVER_GAP)
+        let toggle = hover_button(toggle, tip, FloatMsg::ToggleOrientation(key.clone()));
+        // With the ribbon closed there is no ribbon to return to.
+        let row = if self.closed {
+            iced::widget::row![toggle]
+        } else {
+            iced::widget::row![
+                hover_button(
+                    RETURN_ICON,
+                    crate::tr!("ribbon-menu", "return-to-ribbon"),
+                    FloatMsg::Return(key),
+                ),
+                toggle,
+            ]
+        };
+        row.spacing(metrics::FLOAT_HOVER_GAP)
         .into()
     }
 
@@ -609,6 +615,7 @@ impl Ribbon {
                 hover_flag(&mut self.float_ui.tab_hover, key, over);
                 false
             }
+            FloatMsg::Return(_) if self.closed => false,
             FloatMsg::Return(key) => self.dock_floating(&key),
             FloatMsg::ToggleOrientation(key) => {
                 self.float_ui.strip_hover = None;
@@ -667,8 +674,10 @@ impl Ribbon {
                 false
             }
             FloatMsg::Move { at, free } => {
-                let over_ribbon = crate::ui::wrap_bar::recent_bounds(super::TOOL_AREA_ID)
-                    .is_some_and(|area| area.contains(at));
+                // A closed ribbon's last bounds are stale: nothing to dock on.
+                let over_ribbon = !self.closed
+                    && crate::ui::wrap_bar::recent_bounds(super::TOOL_AREA_ID)
+                        .is_some_and(|area| area.contains(at));
                 let Some(drag) = self.float_ui.drag.as_mut() else {
                     return false;
                 };
@@ -693,6 +702,7 @@ impl Ribbon {
                         .collect();
                     let window = Rectangle::new(Point::ORIGIN, Size::new(self.win_w, self.win_h));
                     let ribbon_bottom = crate::ui::wrap_bar::recent_bounds(super::RIBBON_ID)
+                        .filter(|_| !self.closed)
                         .map(|ribbon| ribbon.y + ribbon.height);
                     snap(
                         Rectangle::new(corner, Size::new(size.0, size.1)),
@@ -720,6 +730,65 @@ impl Ribbon {
                 changed | std::mem::take(&mut self.float_ui.unsaved)
             }
         }
+    }
+
+    /// Every panel as a toolbar: its tab's id, its title, and whether it
+    /// floats over the drawing (shown as a toolbar).
+    pub fn toolbars(&self) -> Vec<(&'static str, &'static str, bool)> {
+        let mut out = Vec::new();
+        for (index, module) in self.modules.iter().enumerate() {
+            if self.is_contextual(module.id()) {
+                continue;
+            }
+            for group in self.ordered_groups(index) {
+                let shown = self
+                    .layout
+                    .floating_panel(module.id(), group.title)
+                    .is_some();
+                out.push((module.id(), group.title, shown));
+            }
+        }
+        out
+    }
+
+    /// The toolbar `name` names: `tab/panel` or a panel title, in English or
+    /// as shown, case aside.
+    pub fn find_toolbar(&self, name: &str) -> Option<(&'static str, &'static str)> {
+        let (tab, title) = match name.split_once('/') {
+            Some((tab, title)) => (Some(tab.trim()), title.trim()),
+            None => (None, name.trim()),
+        };
+        self.toolbars()
+            .into_iter()
+            .find(|(module, panel, _)| {
+                tab.is_none_or(|tab| tab.eq_ignore_ascii_case(module))
+                    && (panel.eq_ignore_ascii_case(title)
+                        || crate::i18n::translate(panel).to_lowercase() == title.to_lowercase())
+            })
+            .map(|(module, panel, _)| (module, panel))
+    }
+
+    /// Show panel `title` of tab `module` as a floating toolbar, beside the
+    /// toolbars already shown, or put it back in its ribbon row. New ones
+    /// line up from `origin` (the drawing's top-left corner) to the right.
+    /// Whether anything changed.
+    pub fn show_toolbar(&mut self, module: &str, title: &str, show: bool, origin: Point) -> bool {
+        if !show {
+            return self.dock_floating(&extras::panel_key(module, title));
+        }
+        // Along the top, left to right, wrapping before the window's edge.
+        let (left, mut x, mut y) = (origin.x, origin.x, origin.y);
+        for panel in &self.layout.floating {
+            let (w, h) = Self::floating_size(&panel.key).unwrap_or((260.0, 90.0));
+            if (panel.y - y).abs() < 1.0 && panel.x + w + 6.0 > x {
+                x = panel.x + w + 6.0;
+            }
+            if x + 260.0 > self.win_w.max(400.0) {
+                x = left;
+                y += h + 6.0;
+            }
+        }
+        self.float_panel(module, title, x, y)
     }
 
     /// Put floating panel `key` back in its tab's ribbon row, at its old
@@ -961,14 +1030,7 @@ fn hover_button<'a>(icon: &'static str, tip: String, msg: FloatMsg) -> Element<'
     .width(metrics::FLOAT_HOVER_HIT)
     .height(metrics::FLOAT_HOVER_HIT)
     .padding(0);
-    iced::widget::tooltip(
-        btn,
-        super::widgets::make_tip(tip),
-        iced::widget::tooltip::Position::Top,
-    )
-    .delay(std::time::Duration::from_millis(400))
-    .style(super::widgets::tip_style)
-    .into()
+    crate::ui::kit::tooltip(btn, tip, iced::widget::tooltip::Position::Top)
 }
 
 fn hover_button_style(
@@ -1275,13 +1337,7 @@ fn side_strip<'a>(
     })
     .width(Length::Fill)
     .height(Length::Fill);
-    let vertical = iced::widget::tooltip(
-        vertical,
-        super::widgets::make_tip(label),
-        iced::widget::tooltip::Position::Right,
-    )
-    .delay(std::time::Duration::from_millis(400))
-    .style(super::widgets::tip_style);
+    let vertical = crate::ui::kit::tooltip(vertical, label, iced::widget::tooltip::Position::Right);
     let mut strip = iced::widget::column![vertical].align_x(iced::Center);
     if let Some(launcher) = launcher {
         strip = strip.push(launcher);
@@ -1375,7 +1431,7 @@ impl iced::widget::canvas::Program<Message> for VerticalTitle {
             frame.rotate(std::f32::consts::FRAC_PI_2);
             frame.fill_text(Text {
                 content: label,
-                position: Point::ORIGIN,
+                position: crate::ui::style::text::snap_point(Point::ORIGIN),
                 color,
                 size: size.into(),
                 align_x: iced::alignment::Horizontal::Center.into(),

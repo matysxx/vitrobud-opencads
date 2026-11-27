@@ -13,6 +13,11 @@ class PackagingTests(unittest.TestCase):
         self.assertNotIn("openaec-analytics-loader", entry)
         self.assertNotIn("open-aec.com/shared/analytics.js", entry)
 
+    def test_upstream_publishers_are_disabled_in_fork(self):
+        for name in ("weekly-release.yml", "wiki.yml"):
+            workflow = (ROOT / ".github" / "workflows" / name).read_text()
+            self.assertIn("github.repository == 'HakanSeven12/OpenCADStudio'", workflow)
+
     def test_cache_stamp_is_repeatable_and_tracks_bundle_changes(self):
         with tempfile.TemporaryDirectory() as directory:
             bundle = pathlib.Path(directory)

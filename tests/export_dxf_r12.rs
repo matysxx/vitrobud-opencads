@@ -1,6 +1,6 @@
-use codec::entities::{EntityType, Line, LwPolyline, LwVertex, Text};
-use codec::types::{Vector2, Vector3};
-use codec::CadDocument;
+use document::entities::{EntityType, Line, LwPolyline, LwVertex, Text};
+use document::types::{Vector2, Vector3};
+use document::CadDocument;
 use OpenCADStudio::io::export_dxf_r12::export_to_bytes;
 
 #[derive(Debug, PartialEq)]
@@ -54,7 +54,7 @@ fn text_records<'bytes>(groups: &[(u16, Value<'bytes>)], code: u16) -> Vec<&'byt
 
 #[test]
 fn exports_ascii_crlf_ac1009_line_and_finite_extents() {
-    let mut document = CadDocument::new();
+    let mut document = CadDocument::default();
     document
         .add_entity(EntityType::Line(Line::from_points(
             Vector3::new(0.0, 0.0, 0.0),
@@ -92,7 +92,7 @@ fn converts_bulged_lwpolyline_without_mutating_source() {
         LwVertex::new(Vector2::new(10.0, 10.0)),
     ];
     polyline.is_closed = true;
-    let mut document = CadDocument::new();
+    let mut document = CadDocument::default();
     document.add_entity(EntityType::LwPolyline(polyline)).unwrap();
     let source = document.clone();
 
@@ -117,7 +117,7 @@ fn independent_parser_rejects_binary_or_lf_only_streams() {
 
 #[test]
 fn rejects_unsupported_entities() {
-    let mut document = CadDocument::new();
+    let mut document = CadDocument::default();
     document.add_entity(EntityType::Text(Text::new())).unwrap();
 
     let error = export_to_bytes(&document).unwrap_err();

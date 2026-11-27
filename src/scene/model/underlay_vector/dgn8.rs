@@ -10,7 +10,7 @@ use std::io::Read;
 use super::model::{
     arc_cubics, bspline_points, dgn_color_table, paths_bounds, scaled_elements, By, DgnCollector,
     DgnColor, DgnDimLook, DgnDimStyle, DgnElement, DgnGeom, DgnImport, DgnReference, Path,
-    PathBuilder, Segment, Sheet, SubPath, Text, DGN_DEFAULT_COLORS,
+    PathBuilder, Segment, Sheet, SubPath, Text, DGN_DEFAULT_COLORS, DGN_PLACEMENT_BUDGET,
 };
 
 // ── Compound file ───────────────────────────────────────────────────────────
@@ -236,6 +236,16 @@ fn inflate_at_most(data: &[u8], limit: u64) -> Vec<u8> {
     data.to_vec()
 }
 
+/// An element stream inflated. One holding no elements is its 16-byte header
+/// alone, with no zlib data after it: it adds nothing, rather than its header
+/// bytes in front of the elements of the streams after it (#2820).
+fn element_stream(data: &[u8]) -> Vec<u8> {
+    if data.len() <= 16 {
+        return Vec::new();
+    }
+    inflate(data)
+}
+
 // ── Elements ────────────────────────────────────────────────────────────────
 
 /// Element records of an element stream (after its 4-byte count).
@@ -287,7 +297,10 @@ fn f64_at(e: &[u8], at: usize) -> Option<f64> {
 /// The text style a text element uses: the id in its text style linkage
 /// (the four bytes after `04 20 e6 04 00 00`).
 fn text_style_id(e: &[u8]) -> Option<u32> {
-    let at = e.windows(6).position(|w| w == [0x04, 0x20, 0xe6, 0x04, 0x00, 0x00])? + 6;
+    let at = e
+        .windows(6)
+        .position(|w| w == [0x04, 0x20, 0xe6, 0x04, 0x00, 0x00])?
+        + 6;
     u32_at(e, at)
 }
 
@@ -305,7 +318,10 @@ fn text_style_table(nm: &[&[u8]]) -> Vec<(u32, String, String)> {
                     if !out.iter().any(|(i, ..)| *i == id) {
                         // The style's font: its number and kind at byte 40.
                         let font = e.get(40..42).and_then(|f| {
-                            fonts.iter().find(|(n, k, _)| [*n, *k] == [f[0], f[1]]).map(|(_, k, name)| (*k, name))
+                            fonts
+                                .iter()
+                                .find(|(n, k, _)| [*n, *k] == [f[0], f[1]])
+                                .map(|(_, k, name)| (*k, name))
                         });
                         out.push((id, name, font_file(font)));
                     }
@@ -369,7 +385,9 @@ fn dim_style_table(nm: &[&[u8]], s: f64) -> Vec<DgnDimStyle> {
                     id,
                     name,
                     text_style: u32_at(e, 56).unwrap_or(0),
-                    font: u32_at(e, 56).and_then(|t| fonts.get(&t).copied()).unwrap_or((0, 0)),
+                    font: u32_at(e, 56)
+                        .and_then(|t| fonts.get(&t).copied())
+                        .unwrap_or((0, 0)),
                     text_height,
                     arrow: real(408) * text_height,
                     ext_offset: real(152) * text_height,
@@ -411,9 +429,11 @@ fn font_table(nm: &[&[u8]]) -> Vec<(u8, u8, String)> {
         match kind(e) {
             96 => table = u32_at(e, 12).unwrap_or(0),
             95 if table == 2 => {
-                let (Some(&number), Some(&kind), Some(len)) =
-                    (e.get(40), e.get(41), e.get(44..46).map(|b| u16::from_le_bytes([b[0], b[1]])))
-                else {
+                let (Some(&number), Some(&kind), Some(len)) = (
+                    e.get(40),
+                    e.get(41),
+                    e.get(44..46).map(|b| u16::from_le_bytes([b[0], b[1]])),
+                ) else {
                     continue;
                 };
                 let units: Vec<u16> = e
@@ -422,7 +442,13 @@ fn font_table(nm: &[&[u8]]) -> Vec<(u8, u8, String)> {
                     .chunks_exact(2)
                     .map(|c| u16::from_le_bytes([c[0], c[1]]))
                     .collect();
-                out.push((number, kind, String::from_utf16_lossy(&units).trim_end_matches(char::from(0)).to_string()));
+                out.push((
+                    number,
+                    kind,
+                    String::from_utf16_lossy(&units)
+                        .trim_end_matches(char::from(0))
+                        .to_string(),
+                ));
             }
             _ => {}
         }
@@ -458,6 +484,39 @@ fn marked_string(e: &[u8], from: usize) -> Option<String> {
     Some(String::from_utf8_lossy(&e[i..end]).to_string())
 }
 
+/// The text of an element's first string linkage (id 0x56d2). Linkages
+/// start at the attribute offset (words, at byte 8), each opening with its
+/// size in words less one, the id and, for a string, its number and byte
+/// length. The string is UTF-16LE after an "ff fd" marker, otherwise single
+/// bytes (#3093).
+fn string_linkage(e: &[u8]) -> Option<String> {
+    let mut at = u32_at(e, 8)? as usize * 2;
+    while at + 12 <= e.len() {
+        let size = (usize::from(e[at]) + 1) * 2;
+        if e[at + 2..at + 4] == [0xd2, 0x56] {
+            let len = u32_at(e, at + 8)? as usize;
+            let data = e.get(at + 12..(at + 12).saturating_add(len).min(e.len()))?;
+            return Some(match data {
+                [0xff, 0xfd, rest @ ..] => {
+                    let units: Vec<u16> = rest
+                        .chunks_exact(2)
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .take_while(|&u| u != 0)
+                        .collect();
+                    String::from_utf16_lossy(&units)
+                }
+                _ => data
+                    .iter()
+                    .take_while(|&&b| b != 0)
+                    .map(|&b| char::from(b))
+                    .collect(),
+            });
+        }
+        at += size;
+    }
+    None
+}
+
 struct Styles {
     colors: Vec<[u8; 3]>,
     /// Level id → colour index.
@@ -485,7 +544,7 @@ fn extended_colors(cfb: &Cfb) -> Vec<[u8; 3]> {
     for at in 0..attrs.len().saturating_sub(2) {
         // A zlib header: deflate, and a check value divisible by 31.
         let (a, b) = (attrs[at], attrs[at + 1]);
-        if a & 0x0f != 8 || ((a as u16) << 8 | b as u16) % 31 != 0 {
+        if a & 0x0f != 8 || !((a as u16) << 8 | b as u16).is_multiple_of(31) {
             continue;
         }
         // The record is a short XML list; the cap keeps a stream that
@@ -594,9 +653,13 @@ fn bspline_geom(order: usize, poles: Vec<[f64; 3]>, closed: bool) -> DgnGeom {
             closed,
         };
     }
-    let mut ctrl: Vec<[f64; 3]> = (0..distinct + degree).map(|i| poles[i % distinct]).collect();
+    let mut ctrl: Vec<[f64; 3]> = (0..distinct + degree)
+        .map(|i| poles[i % distinct])
+        .collect();
     let count = ctrl.len() + order;
-    let mut knots: Vec<f64> = (0..count).map(|i| (i + 1) as f64 / (count + 1) as f64).collect();
+    let mut knots: Vec<f64> = (0..count)
+        .map(|i| (i + 1) as f64 / (count + 1) as f64)
+        .collect();
     let (lo, hi) = (knots[degree], knots[ctrl.len()]);
     let same = |a: f64, b: f64| (a - b).abs() < 1e-12;
     // Knot insertion (Boehm) of t until it is a degree-fold knot.
@@ -616,7 +679,9 @@ fn bspline_geom(order: usize, poles: Vec<[f64; 3]>, closed: bool) -> DgnGeom {
                 next.push(ctrl[i - 1]);
             } else {
                 let a = (t - knots[i]) / (knots[i + degree] - knots[i]);
-                next.push(std::array::from_fn(|c| (1.0 - a) * ctrl[i - 1][c] + a * ctrl[i][c]));
+                next.push(std::array::from_fn(|c| {
+                    (1.0 - a) * ctrl[i - 1][c] + a * ctrl[i][c]
+                }));
             }
         }
         ctrl = next;
@@ -627,7 +692,10 @@ fn bspline_geom(order: usize, poles: Vec<[f64; 3]>, closed: bool) -> DgnGeom {
     // The domain clamped: an order-fold knot at each end, the poles that
     // span it.
     let first = knots.iter().position(|k| same(*k, lo)).unwrap_or(1).max(1);
-    let last = knots.iter().rposition(|k| same(*k, hi)).unwrap_or(knots.len() - 1);
+    let last = knots
+        .iter()
+        .rposition(|k| same(*k, hi))
+        .unwrap_or(knots.len() - 1);
     let mut clamped = vec![lo];
     clamped.extend_from_slice(&knots[first..=last]);
     clamped.push(hi);
@@ -843,7 +911,8 @@ fn read_run(run: &[&[u8]], styles: &Styles, xf: &Xf) -> Raw {
                 Some(s) => By::Own(s),
             },
             geom,
-            filled: matches!(kind(e), 6 | 14) && e.windows(4).any(|w| w == [0x07, 0x10, 0x41, 0x00]),
+            filled: matches!(kind(e), 6 | 14)
+                && e.windows(4).any(|w| w == [0x07, 0x10, 0x41, 0x00]),
             construction: false,
         };
         let stroke = Some((color, -1.0));
@@ -865,7 +934,9 @@ fn read_run(run: &[&[u8]], styles: &Styles, xf: &Xf) -> Raw {
             7 => {
                 let n = u32_at(e, 104).unwrap_or(0) as usize;
                 let texts = run.get(index + 1..index + 1 + n).is_some_and(|parts| {
-                    parts.iter().all(|p| p.len() >= 104 && kind(p) == 17 && is_component(p))
+                    parts
+                        .iter()
+                        .all(|p| p.len() >= 104 && kind(p) == 17 && is_component(p))
                 });
                 if texts {
                     // 2D: justification 118, origin 152 (the node's
@@ -876,7 +947,11 @@ fn read_run(run: &[&[u8]], styles: &Styles, xf: &Xf) -> Raw {
                         element(DgnGeom::TextNode {
                             lines: Vec::new(),
                             origin,
-                            just: if d3 { 0 } else { e.get(118).copied().unwrap_or(0) },
+                            just: if d3 {
+                                0
+                            } else {
+                                e.get(118).copied().unwrap_or(0)
+                            },
                             line_spacing: None,
                         }),
                     );
@@ -934,7 +1009,9 @@ fn read_run(run: &[&[u8]], styles: &Styles, xf: &Xf) -> Raw {
                 let pts3: Vec<[f64; 3]> = (0..n).filter_map(|k| p3(112 + k * stride)).collect();
                 let pts: Vec<[f64; 2]> = pts3.iter().map(|p| plan(*p)).collect();
                 if pts.len() >= 2 {
-                    collect.push(element(DgnGeom::Points(pts3.iter().map(|p| at3(*p)).collect())));
+                    collect.push(element(DgnGeom::Points(
+                        pts3.iter().map(|p| at3(*p)).collect(),
+                    )));
                     let mut pb = PathBuilder::default();
                     pb.move_to(pts[0]);
                     for p in &pts[1..] {
@@ -1215,7 +1292,10 @@ fn read_run(run: &[&[u8]], styles: &Styles, xf: &Xf) -> Raw {
                         .iter()
                         .position(|&p| kind(p) == 101 && u32_at(p, 116) == Some(family))?;
                     let mut values = Vec::new();
-                    for &d in parts[header + 1..].iter().take_while(|&&p| kind(p) == data_kind) {
+                    for &d in parts[header + 1..]
+                        .iter()
+                        .take_while(|&&p| kind(p) == data_kind)
+                    {
                         let count = u32_at(d, 104)? as usize;
                         values.extend(d.get(120..)?.chunks_exact(size).take(count));
                     }
@@ -1228,8 +1308,10 @@ fn read_run(run: &[&[u8]], styles: &Styles, xf: &Xf) -> Raw {
                     .iter()
                     .map(|c| f64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]))
                     .collect();
-                let points: Vec<[f64; 3]> =
-                    coords.chunks_exact(3).map(|c| at3([c[0], c[1], c[2]])).collect();
+                let points: Vec<[f64; 3]> = coords
+                    .chunks_exact(3)
+                    .map(|c| at3([c[0], c[1], c[2]]))
+                    .collect();
                 let numbers: Vec<i32> = numbers
                     .iter()
                     .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
@@ -1240,7 +1322,8 @@ fn read_run(run: &[&[u8]], styles: &Styles, xf: &Xf) -> Raw {
                     .split(|&k| k == 0)
                     .filter(|l| {
                         l.len() >= 3
-                            && l.iter().all(|k| (k.unsigned_abs() as usize) <= points.len())
+                            && l.iter()
+                                .all(|k| (k.unsigned_abs() as usize) <= points.len())
                     })
                     .map(|l| l.to_vec())
                     .collect();
@@ -1302,7 +1385,13 @@ fn read_run(run: &[&[u8]], styles: &Styles, xf: &Xf) -> Raw {
                     if poles.len() == count && count >= order && order >= 2 {
                         let poles: Vec<[f64; 3]> = poles.iter().map(|p| at3(*p)).collect();
                         let geom = bspline_geom(order, poles, closed);
-                        if let DgnGeom::Spline { degree, knots, poles, .. } = &geom {
+                        if let DgnGeom::Spline {
+                            degree,
+                            knots,
+                            poles,
+                            ..
+                        } = &geom
+                        {
                             let plan_poles: Vec<[f64; 2]> =
                                 poles.iter().map(|p| [p[0], p[1]]).collect();
                             let pts = bspline_points(degree + 1, &plan_poles, knots, 24 * count);
@@ -1356,7 +1445,8 @@ fn apply(m: &Affine, p: [f64; 2]) -> [f64; 2] {
 }
 
 /// Places plan geometry through the sheet mapping `m`, and the shared cells
-/// it instances (each definition read through its own placement).
+/// it instances (each definition read through its own placement); the
+/// instances spend `budget` (see [`DGN_PLACEMENT_BUDGET`]).
 fn place(
     raw: &Raw,
     m: &Affine,
@@ -1364,6 +1454,7 @@ fn place(
     styles: &Styles,
     depth: usize,
     out: &mut Sheet,
+    budget: &mut usize,
 ) {
     let map = |p: [f64; 2]| apply(m, p);
     for path in &raw.paths {
@@ -1406,6 +1497,11 @@ fn place(
         let Some(def) = defs.get(&inst.name) else {
             continue;
         };
+        // Each instance reads its definition's elements again.
+        let Some(left) = budget.checked_sub(1 + def.len()) else {
+            return;
+        };
+        *budget = left;
         place(
             &read_run(def, styles, &inst.xf),
             m,
@@ -1413,6 +1509,7 @@ fn place(
             styles,
             depth + 1,
             out,
+            budget,
         );
     }
 }
@@ -1501,7 +1598,7 @@ fn models(cfb: &Cfb) -> Vec<(String, Vec<u8>, Vec<u8>)> {
             if total.saturating_add(graphics.len()) >= total_limit {
                 break;
             }
-            graphics.extend(inflate(&cfb.stream(entry)));
+            graphics.extend(element_stream(&cfb.stream(entry)));
         }
         let header = get("Dgn~Mh");
         total = total
@@ -1545,7 +1642,9 @@ fn level_table_raw(nm: &[&[u8]]) -> Vec<(u32, String, u32)> {
                 let (Some(id), Some(color)) = (u32_at(e, 32), u32_at(e, 72)) else {
                     continue;
                 };
-                let name = marked_string(e, 32).unwrap_or_default();
+                let name = marked_string(e, 32)
+                    .or_else(|| string_linkage(e))
+                    .unwrap_or_default();
                 out.push((id, name, color));
             }
             _ => {}
@@ -1554,12 +1653,25 @@ fn level_table_raw(nm: &[&[u8]]) -> Vec<(u32, String, u32)> {
     out
 }
 
-fn non_model(cfb: &Cfb) -> Vec<u8> {
-    cfb.streams()
+/// The non-model element streams `Dgn^Nm/$1`, `$2`, … in number order. A
+/// file can keep its tables in a later stream, the level table in `$23`
+/// with `$1` holding others (#3093).
+fn non_model(cfb: &Cfb) -> Vec<Vec<u8>> {
+    let streams = cfb.streams();
+    let mut found: Vec<(u32, &Entry)> = streams
         .iter()
-        .find(|(p, _)| p == "Dgn^Nm/$1")
-        .map(|(_, e)| inflate(&cfb.stream(e)))
-        .unwrap_or_default()
+        .filter_map(|(p, e)| Some((p.strip_prefix("Dgn^Nm/$")?.parse().ok()?, *e)))
+        .collect();
+    found.sort_by_key(|(n, _)| *n);
+    found
+        .into_iter()
+        .map(|(_, e)| element_stream(&cfb.stream(e)))
+        .collect()
+}
+
+/// The elements of every non-model stream, in stream order.
+fn non_model_elements(streams: &[Vec<u8>]) -> Vec<&[u8]> {
+    streams.iter().flat_map(|s| elements(s)).collect()
 }
 
 /// Level names of the file, for the underlay layers list.
@@ -1567,7 +1679,7 @@ pub fn layer_names(bytes: &[u8]) -> Option<Vec<String>> {
     let cfb = Cfb::open(bytes)?;
     let nm = non_model(&cfb);
     Some(
-        level_table(&elements(&nm))
+        level_table(&non_model_elements(&nm))
             .into_iter()
             .map(|l| l.1)
             .filter(|n| !n.is_empty())
@@ -1583,7 +1695,7 @@ pub fn model(bytes: &[u8], name: &str, hidden: &[String]) -> Option<Sheet> {
         .find(|m| m.0.eq_ignore_ascii_case(name))
         .or_else(|| all.first())?;
     let non_model = non_model(&cfb);
-    let nm = elements(&non_model);
+    let nm = non_model_elements(&non_model);
     // Colours 0-254 from byte 37, the background (255) opening the table.
     let color_table = nm
         .iter()
@@ -1640,7 +1752,8 @@ pub fn model(bytes: &[u8], name: &str, hidden: &[String]) -> Option<Sheet> {
         table_colors,
         ..Default::default()
     };
-    place(&raw, &m, &defs, &styles, 0, &mut sheet);
+    let mut budget = DGN_PLACEMENT_BUDGET;
+    place(&raw, &m, &defs, &styles, 0, &mut sheet, &mut budget);
     // The model's extent is its elements' stored ranges (text by its full
     // box), as the reference sizes a model.
     sheet.rect = match stored_range(&graphics) {
@@ -1738,7 +1851,11 @@ fn control_stream(cfb: &Cfb, k: usize, used: usize) -> Vec<u8> {
         if left == 0 {
             break;
         }
-        let part = inflate_at_most(&cfb.stream(entry), left.min(STREAM_LIMIT));
+        let data = cfb.stream(entry);
+        if data.len() <= 16 {
+            continue; // an empty stream: its header alone (#2820)
+        }
+        let part = inflate_at_most(&data, left.min(STREAM_LIMIT));
         left = left.saturating_sub(part.len() as u64);
         out.extend(part);
     }
@@ -1762,7 +1879,10 @@ fn linked_strings(e: &[u8]) -> Vec<(u32, String)> {
             .map(|n| at + 4 + n)
             .unwrap_or(e.len());
         let subtype = at.checked_sub(8).and_then(|p| u32_at(e, p)).unwrap_or(0);
-        out.push((subtype, String::from_utf8_lossy(&e[at + 4..end]).to_string()));
+        out.push((
+            subtype,
+            String::from_utf8_lossy(&e[at + 4..end]).to_string(),
+        ));
         from = end.max(at + 4);
     }
     out
@@ -1812,7 +1932,7 @@ pub fn import(bytes: &[u8], name: &str) -> Option<DgnImport> {
         .or_else(|| designs.first().copied())?;
     let (_, graphics, header) = &all[k];
     let non_model = non_model(&cfb);
-    let nm = elements(&non_model);
+    let nm = non_model_elements(&non_model);
     let colors = nm
         .iter()
         .find(|e| kind(e) == 5)
@@ -2196,5 +2316,102 @@ mod mesh_tests {
                 vec![vec![1, 2, -3]]
             )]
         );
+    }
+
+    /// #2820: an empty element stream is its header alone and adds nothing.
+    #[test]
+    fn a_header_only_element_stream_adds_nothing() {
+        let mut header = [0u8; 16];
+        header[4] = 1;
+        assert!(super::element_stream(&header).is_empty());
+        assert!(super::element_stream(&[]).is_empty());
+    }
+
+}
+
+#[cfg(test)]
+mod cell_tests {
+    use super::*;
+
+    /// An element of `kind` and `len` bytes, a component when `part`.
+    fn element(kind: u8, len: usize, part: bool) -> Vec<u8> {
+        let mut e = vec![0u8; len];
+        e[0] = kind;
+        e[2..4].copy_from_slice(&(if part { 0x4000u16 } else { 0 }).to_le_bytes());
+        e[4..8].copy_from_slice(&(((len - 4) / 2) as u32).to_le_bytes());
+        e
+    }
+
+    fn put_f64(e: &mut [u8], at: usize, v: f64) {
+        e[at..at + 8].copy_from_slice(&v.to_le_bytes());
+    }
+
+    /// A 2D line component from 0,0 to 10,10.
+    fn line() -> Vec<u8> {
+        let mut e = element(3, 136, true);
+        put_f64(&mut e, 120, 10.0);
+        put_f64(&mut e, 128, 10.0);
+        e
+    }
+
+    /// An instance of the shared cell `name`, unscaled, `dx` along x.
+    fn instance(part: bool, name: &str, dx: f64) -> Vec<u8> {
+        let mut e = element(35, 264, part);
+        for k in [0, 4, 8] {
+            put_f64(&mut e, 160 + k * 8, 1.0);
+        }
+        put_f64(&mut e, 232, dx);
+        e[248..252].copy_from_slice(&[0xff, 0xfe, 0x01, 0x00]);
+        e[252..252 + name.len()].copy_from_slice(name.as_bytes());
+        e
+    }
+
+    /// The paths placing one instance of the shared cell `A` gives, when `A`
+    /// holds a line (when `line`) and `n` instances of `A` itself.
+    fn self_placing(n: usize, line_too: bool) -> usize {
+        let parts: Vec<Vec<u8>> = line_too
+            .then(line)
+            .into_iter()
+            .chain((0..n).map(|k| instance(true, "A", k as f64 * 20.0)))
+            .collect();
+        let defs = HashMap::from([(
+            "A".to_string(),
+            parts.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        )]);
+        let styles = Styles {
+            colors: DGN_DEFAULT_COLORS.to_vec(),
+            levels: HashMap::new(),
+            hidden: Default::default(),
+            extended: Vec::new(),
+            cells: HashMap::new(),
+        };
+        let top = instance(false, "A", 0.0);
+        let raw = read_run(&[&top], &styles, &IDENTITY);
+        let (mut sheet, mut budget) = (Sheet::default(), DGN_PLACEMENT_BUDGET);
+        let identity = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        place(&raw, &identity, &defs, &styles, 0, &mut sheet, &mut budget);
+        sheet.paths.len()
+    }
+
+    /// `f`'s result, run on its own thread, so that a placement that never
+    /// ends fails the test instead of stopping the run.
+    fn within_ten_seconds<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(f()));
+        rx.recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the placement did not end")
+    }
+
+    #[test]
+    fn a_cell_that_places_itself_stops_when_the_budget_is_spent() {
+        let paths = |n: usize, line: bool| within_ten_seconds(move || self_placing(n, line));
+        // One copy of the line at each of the eight levels nesting reads.
+        assert_eq!(paths(1, true), 8);
+        assert_eq!(paths(2, true), 255);
+        // 11,111,111 copies before; each instance costs 12 (itself and the
+        // eleven elements of the definition it reads again).
+        assert_eq!(paths(10, true), DGN_PLACEMENT_BUDGET / 12);
+        // A cell that draws nothing still spends: 100⁷ placements before.
+        assert_eq!(paths(100, false), 0);
     }
 }

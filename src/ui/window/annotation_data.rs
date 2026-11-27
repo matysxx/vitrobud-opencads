@@ -8,9 +8,9 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt;
 
-use codec::types::Handle;
+use document::types::Handle;
 use iced::widget::{
-    button, checkbox, column, container, pick_list, row, scrollable, text, text_input, Space,
+    Space, button, checkbox, column, container, pick_list, row, scrollable, text, text_input,
 };
 use iced::{Border, Element, Fill, Length, Theme};
 
@@ -467,7 +467,7 @@ pub enum DataExtractionField {
 
 fn muted(theme: &Theme) -> iced::widget::text::Style {
     iced::widget::text::Style {
-        color: Some(theme.palette().background.base.text.scale_alpha(0.62)),
+        color: Some(crate::ui::style::readable::muted_text(theme)),
     }
 }
 
@@ -520,19 +520,19 @@ fn cell_style_picker_from<'a>(
     extra: Vec<String>,
     msg: fn(String) -> Message,
 ) -> Element<'a, Message> {
-    let mut options = vec!["Title".to_string(), "Header".to_string(), "Data".to_string()];
+    let mut options = vec![
+        "Title".to_string(),
+        "Header".to_string(),
+        "Data".to_string(),
+    ];
     options.extend(extra);
     row![
         text(label.into()).size(11).style(muted).width(118),
-        pick_list(
-            Some(selected.to_string()),
-            options,
-            |value| value.clone(),
-        )
-        .on_select(msg)
-        .padding([3, 6])
-        .text_size(12)
-        .width(Fill),
+        pick_list(Some(selected.to_string()), options, |value| value.clone(),)
+            .on_select(msg)
+            .padding([3, 6])
+            .text_size(12)
+            .width(Fill),
     ]
     .spacing(8)
     .align_y(iced::Center)
@@ -566,8 +566,83 @@ fn preview_grid<'a>(rows: &'a [Vec<String>]) -> Element<'a, Message> {
         .into()
 }
 
-/// The Insert Table dialog's sample: a title, a header and data rows.
-struct InsertTablePreview;
+/// Most columns and rows the dialog's sample draws; more are shown as "…".
+const PREVIEW_MAX_COLUMNS: usize = 8;
+const PREVIEW_MAX_ROWS: usize = 10;
+
+/// One row of the Insert Table sample.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PreviewRow {
+    label: String,
+    /// The row is one merged cell across the table (the title row).
+    spans_all_columns: bool,
+}
+
+/// What the Insert Table sample draws: the columns and rows the typed
+/// counts and row styles will give the table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PreviewLayout {
+    columns: usize,
+    /// More columns than drawn: the last drawn column shows "…".
+    more_columns: bool,
+    rows: Vec<PreviewRow>,
+}
+
+/// A count typed in the dialog; anything unusable counts as one.
+fn preview_count(text: &str) -> usize {
+    text.trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|n| *n > 0)
+        .unwrap_or(1)
+}
+
+/// The sample for the dialog's state. A new table has the first row, the
+/// second row, then `data_rows` rows of the other-row style, like the table
+/// the command places.
+fn insert_table_preview_layout(state: &TableInsertState) -> PreviewLayout {
+    let columns = preview_count(&state.columns);
+    let data_rows = preview_count(&state.data_rows);
+    let label = |name: &str| -> String {
+        if name.eq_ignore_ascii_case("Title") {
+            t!("Title").into_owned()
+        } else if name.eq_ignore_ascii_case("Header") {
+            t!("Header").into_owned()
+        } else if name.eq_ignore_ascii_case("Data") {
+            t!("Data").into_owned()
+        } else {
+            name.to_string()
+        }
+    };
+    let row = |name: &str| PreviewRow {
+        label: label(name),
+        spans_all_columns: name.eq_ignore_ascii_case("Title"),
+    };
+    let mut rows = vec![row(&state.first_row_style), row(&state.second_row_style)];
+    rows.extend(std::iter::repeat_n(
+        row(&state.other_row_style),
+        data_rows.min(PREVIEW_MAX_ROWS),
+    ));
+    if data_rows.saturating_add(2) > PREVIEW_MAX_ROWS {
+        rows.truncate(PREVIEW_MAX_ROWS);
+        if let Some(last) = rows.last_mut() {
+            *last = PreviewRow {
+                label: "\u{2026}".into(),
+                spans_all_columns: false,
+            };
+        }
+    }
+    PreviewLayout {
+        columns: columns.min(PREVIEW_MAX_COLUMNS),
+        more_columns: columns > PREVIEW_MAX_COLUMNS,
+        rows,
+    }
+}
+
+/// The Insert Table dialog's sample of the table to be placed.
+struct InsertTablePreview {
+    layout: PreviewLayout,
+}
 
 impl iced::widget::canvas::Program<Message> for InsertTablePreview {
     type State = ();
@@ -580,8 +655,8 @@ impl iced::widget::canvas::Program<Message> for InsertTablePreview {
         bounds: iced::Rectangle,
         _cursor: iced::mouse::Cursor,
     ) -> Vec<iced::widget::canvas::Geometry> {
-        use iced::widget::canvas::{Frame, Path, Stroke, Text};
         use iced::Point;
+        use iced::widget::canvas::{Frame, Path, Stroke, Text};
         let mut frame = Frame::new(renderer, bounds.size());
         let ink = theme.palette().background.base.text;
         frame.fill(
@@ -590,26 +665,38 @@ impl iced::widget::canvas::Program<Message> for InsertTablePreview {
         );
         let (left, top) = (12.0, 8.0);
         let (width, height) = (bounds.width - 24.0, bounds.height - 16.0);
-        let rows = 6usize;
+        let rows = self.layout.rows.len().max(1);
+        let columns = self.layout.columns.max(1);
         let row_h = height / rows as f32;
-        let col_w = width / 3.0;
+        let col_w = width / columns as f32;
         let stroke = Stroke::default()
             .with_color(ink.scale_alpha(0.8))
             .with_width(1.0);
         for k in 0..=rows {
             let y = top + k as f32 * row_h;
-            frame.stroke(&Path::line(Point::new(left, y), Point::new(left + width, y)), stroke);
+            frame.stroke(
+                &Path::line(Point::new(left, y), Point::new(left + width, y)),
+                stroke,
+            );
         }
-        for k in 0..=3 {
-            let x = left + k as f32 * col_w;
-            // The title row spans the table.
-            let y0 = if k == 0 || k == 3 { top } else { top + row_h };
-            frame.stroke(&Path::line(Point::new(x, y0), Point::new(x, top + height)), stroke);
+        for (r, row) in self.layout.rows.iter().enumerate() {
+            let y0 = top + r as f32 * row_h;
+            for k in 0..=columns {
+                // A merged row has no inner column lines.
+                if row.spans_all_columns && k != 0 && k != columns {
+                    continue;
+                }
+                let x = left + k as f32 * col_w;
+                frame.stroke(
+                    &Path::line(Point::new(x, y0), Point::new(x, y0 + row_h)),
+                    stroke,
+                );
+            }
         }
         let label = |frame: &mut Frame, content: String, x: f32, y: f32, size: f32| {
             frame.fill_text(Text {
                 content,
-                position: Point::new(x, y),
+                position: crate::ui::style::text::snap_point(Point::new(x, y)),
                 color: ink,
                 size: iced::Pixels(size),
                 align_x: iced::advanced::text::Alignment::Center,
@@ -617,15 +704,23 @@ impl iced::widget::canvas::Program<Message> for InsertTablePreview {
                 ..Default::default()
             });
         };
-        label(&mut frame, t!("Title").into_owned(), left + width / 2.0, top + row_h / 2.0, 13.0);
-        for row in 1..rows {
-            let content = if row == 1 { t!("Header") } else { t!("Data") }.into_owned();
-            for column in 0..3 {
+        for (r, row) in self.layout.rows.iter().enumerate() {
+            let y = top + (r as f32 + 0.5) * row_h;
+            if row.spans_all_columns {
+                label(&mut frame, row.label.clone(), left + width / 2.0, y, 13.0);
+                continue;
+            }
+            for column in 0..columns {
+                let content = if self.layout.more_columns && column + 1 == columns {
+                    "\u{2026}".to_string()
+                } else {
+                    row.label.clone()
+                };
                 label(
                     &mut frame,
-                    content.clone(),
+                    content,
                     left + (column as f32 + 0.5) * col_w,
-                    top + (row as f32 + 0.5) * row_h,
+                    y,
                     11.0,
                 );
             }
@@ -737,9 +832,13 @@ pub fn table_insert_view<'a>(
         };
         let mut line = row![].spacing(6).align_y(iced::Center);
         if window {
-            line = line.push(form_radio("", true, kept.then_some(true), move |_| keep.clone()));
+            line = line.push(form_radio("", true, kept.then_some(true), move |_| {
+                keep.clone()
+            }));
         }
-        line = line.push(text(label).size(11).style(muted).width(92)).push(input);
+        line = line
+            .push(text(label).size(11).style(muted).width(92))
+            .push(input);
         if let Some(suffix) = suffix {
             line = line.push(text(suffix).size(11).style(muted));
         }
@@ -781,24 +880,35 @@ pub fn table_insert_view<'a>(
     ]
     .spacing(5);
     let cell_styles = column![
-        cell_style_picker_from(t!("First row"), &state.first_row_style, state.cell_styles.clone(), |v| {
-            Message::TableInsertField(TableInsertField::FirstRowStyle(v))
-        }),
-        cell_style_picker_from(t!("Second row"), &state.second_row_style, state.cell_styles.clone(), |v| {
-            Message::TableInsertField(TableInsertField::SecondRowStyle(v))
-        }),
-        cell_style_picker_from(t!("All other rows"), &state.other_row_style, state.cell_styles.clone(), |v| {
-            Message::TableInsertField(TableInsertField::OtherRowStyle(v))
-        }),
+        cell_style_picker_from(
+            t!("First row"),
+            &state.first_row_style,
+            state.cell_styles.clone(),
+            |v| { Message::TableInsertField(TableInsertField::FirstRowStyle(v)) }
+        ),
+        cell_style_picker_from(
+            t!("Second row"),
+            &state.second_row_style,
+            state.cell_styles.clone(),
+            |v| { Message::TableInsertField(TableInsertField::SecondRowStyle(v)) }
+        ),
+        cell_style_picker_from(
+            t!("All other rows"),
+            &state.other_row_style,
+            state.cell_styles.clone(),
+            |v| { Message::TableInsertField(TableInsertField::OtherRowStyle(v)) }
+        ),
     ]
     .spacing(5);
     // Left: what the table starts from and its sample; right: how it is
     // placed and sized, and the row styles.
     let preview: Element<'a, Message> = if state.preview {
-        iced::widget::canvas(InsertTablePreview)
-            .width(Fill)
-            .height(Fill)
-            .into()
+        iced::widget::canvas(InsertTablePreview {
+            layout: insert_table_preview_layout(state),
+        })
+        .width(Fill)
+        .height(Fill)
+        .into()
     } else {
         Space::new().height(Fill).into()
     };
@@ -829,18 +939,19 @@ pub fn table_insert_view<'a>(
     .width(Fill);
     let right = match (&state.template, state.source) {
         (Some((width, lines)), TableSource::Empty) => {
-            let fixed = |label: Cow<'static, str>, value: &str, suffix: Option<Cow<'static, str>>| {
-                let mut line = row![
-                    text(label).size(11).style(muted).width(118),
-                    text(value.to_string()).size(12).style(muted).width(Fill),
-                ]
-                .spacing(6)
-                .align_y(iced::Center);
-                if let Some(suffix) = suffix {
-                    line = line.push(text(suffix).size(11).style(muted));
-                }
-                Element::from(line)
-            };
+            let fixed =
+                |label: Cow<'static, str>, value: &str, suffix: Option<Cow<'static, str>>| {
+                    let mut line = row![
+                        text(label).size(11).style(muted).width(118),
+                        text(value.to_string()).size(12).style(muted).width(Fill),
+                    ]
+                    .spacing(6)
+                    .align_y(iced::Center);
+                    if let Some(suffix) = suffix {
+                        line = line.push(text(suffix).size(11).style(muted));
+                    }
+                    Element::from(line)
+                };
             let sizes = column![
                 labeled_input(t!("Additional columns"), &state.extra_columns, |v| {
                     Message::TableInsertField(TableInsertField::ExtraColumns(v))
@@ -865,7 +976,9 @@ pub fn table_insert_view<'a>(
                 )
             };
             let options = column![
-                text(t!("Keep from the starting table:")).size(11).style(muted),
+                text(t!("Keep from the starting table:"))
+                    .size(11)
+                    .style(muted),
                 row![
                     column![
                         option(t!("Label cell text"), 0, o.label_text),
@@ -1625,14 +1738,15 @@ pub fn data_extraction_view(
 }
 
 /// The notice DATAEXTRACTION shows on a drawing that was never saved.
-pub fn data_extraction_unsaved_view(sizing: crate::ui::modal::ModalSizing) -> Element<'static, Message> {
+pub fn data_extraction_unsaved_view(
+    sizing: crate::ui::modal::ModalSizing,
+) -> Element<'static, Message> {
     let amber = iced::Color::from_rgb8(0xE0, 0x9A, 0x2B);
-    let badge = container(
-        iced::widget::svg(crate::ui::icons::themed_handle(crate::ui::icons::WARNING))
-            .width(18.0)
-            .height(18.0)
-            .style(move |_: &Theme, _| iced::widget::svg::Style { color: Some(amber) }),
-    )
+    let badge = container(crate::ui::icons::tinted(
+        crate::ui::icons::WARNING,
+        18.0,
+        move |_: &Theme| amber,
+    ))
     .width(34)
     .height(34)
     .center_x(34)
@@ -1649,10 +1763,12 @@ pub fn data_extraction_unsaved_view(sizing: crate::ui::modal::ModalSizing) -> El
         row![
             badge,
             column![
-                text(t!("Save the drawing first")).size(13).font(iced::Font {
-                    weight: iced::font::Weight::Bold,
-                    ..iced::Font::DEFAULT
-                }),
+                text(t!("Save the drawing first"))
+                    .size(13)
+                    .font(iced::Font {
+                        weight: iced::font::Weight::Bold,
+                        ..iced::Font::DEFAULT
+                    }),
                 text(t!(
                     "You must save the drawing before continuing with data extraction."
                 ))
@@ -1674,4 +1790,66 @@ pub fn data_extraction_unsaved_view(sizing: crate::ui::modal::ModalSizing) -> El
     .padding([12, 14])
     .width(sizing.width)
     .into()
+}
+
+#[cfg(test)]
+mod insert_table_preview_tests {
+    use super::*;
+
+    fn state(columns: &str, data_rows: &str, styles: [&str; 3]) -> TableInsertState {
+        TableInsertState {
+            columns: columns.into(),
+            data_rows: data_rows.into(),
+            first_row_style: styles[0].into(),
+            second_row_style: styles[1].into(),
+            other_row_style: styles[2].into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn preview_follows_typed_columns_rows_and_styles() {
+        let layout = insert_table_preview_layout(&state("5", "1", ["Data", "Data", "Data"]));
+        assert_eq!(layout.columns, 5);
+        assert!(!layout.more_columns);
+        assert_eq!(layout.rows.len(), 3);
+        for row in &layout.rows {
+            assert_eq!(row.label, t!("Data").into_owned());
+            assert!(!row.spans_all_columns);
+        }
+        let layout = insert_table_preview_layout(&state("2", "4", ["Title", "Header", "Data"]));
+        assert_eq!(layout.columns, 2);
+        assert_eq!(layout.rows.len(), 6);
+    }
+
+    #[test]
+    fn default_preview_has_a_merged_title_row() {
+        let layout = insert_table_preview_layout(&TableInsertState::default());
+        assert_eq!(layout.columns, 5);
+        assert_eq!(layout.rows.len(), 3);
+        assert!(layout.rows[0].spans_all_columns);
+        assert_eq!(layout.rows[0].label, t!("Title").into_owned());
+        assert_eq!(layout.rows[1].label, t!("Header").into_owned());
+        assert!(!layout.rows[1].spans_all_columns);
+        assert_eq!(layout.rows[2].label, t!("Data").into_owned());
+    }
+
+    #[test]
+    fn huge_counts_are_capped_with_an_ellipsis() {
+        let layout = insert_table_preview_layout(&state("50", "200", ["Title", "Header", "Data"]));
+        assert_eq!(layout.columns, PREVIEW_MAX_COLUMNS);
+        assert!(layout.more_columns);
+        assert_eq!(layout.rows.len(), PREVIEW_MAX_ROWS);
+        assert_eq!(layout.rows.last().unwrap().label, "\u{2026}");
+    }
+
+    #[test]
+    fn unusable_counts_never_panic_or_give_no_columns() {
+        for text in ["", "abc", "0", "-3"] {
+            let layout =
+                insert_table_preview_layout(&state(text, text, ["Title", "Header", "Data"]));
+            assert!(layout.columns >= 1);
+            assert!(layout.rows.len() >= 3);
+        }
+    }
 }

@@ -926,6 +926,36 @@ pub(crate) fn windows_printer_media(
     })
 }
 
+/// Whether `printer`'s default sheet and orientation already are a
+/// `w_mm` x `h_mm` page (within a millimetre).
+#[cfg(target_os = "windows")]
+fn default_sheet_fits(printer: &str, w_mm: f64, h_mm: f64) -> bool {
+    use windows_sys::Win32::Graphics::Gdi::{DEVMODEW, DMORIENT_LANDSCAPE, DM_ORIENTATION};
+    let Some(media) = windows_printer_media(printer) else {
+        return false;
+    };
+    let listed = media.default_id.and_then(|id| {
+        let k = media.ids.iter().position(|&known| known == id)?;
+        media.sizes_tenths_mm.get(k).copied()
+    });
+    let Some((dw, dh)) = listed.or(media.default_tenths_mm) else {
+        return false;
+    };
+    let device_wide: Vec<u16> = printer.trim().encode_utf16().chain(Some(0)).collect();
+    let landscape = with_printer_devmode(&device_wide, |_, _| true).is_some_and(|buf| {
+        // SAFETY: the buffer holds at least a public DEVMODEW.
+        let dm = unsafe { &*(buf.as_ptr() as *const DEVMODEW) };
+        let orientation = unsafe { dm.Anonymous1.Anonymous1.dmOrientation };
+        dm.dmFields & DM_ORIENTATION != 0 && orientation == DMORIENT_LANDSCAPE as i16
+    });
+    let (short, long) = (
+        f64::from(dw.min(dh)) / 10.0,
+        f64::from(dw.max(dh)) / 10.0,
+    );
+    let (sheet_w, sheet_h) = if landscape { (long, short) } else { (short, long) };
+    (sheet_w - w_mm).abs() <= 1.0 && (sheet_h - h_mm).abs() <= 1.0
+}
+
 #[cfg(target_os = "windows")]
 fn gdi_raster_print(
     path: &std::path::Path,
@@ -1068,7 +1098,7 @@ fn gdi_raster_print(
             }));
         }
         unsafe { SetStretchBltMode(hdc, COLORONCOLOR) };
-        let mut bmi = BITMAPINFO {
+        let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: src_w as i32,
@@ -1102,7 +1132,7 @@ fn gdi_raster_print(
                     src_w as i32,
                     src_h as i32,
                     bgra.as_ptr().cast(),
-                    &mut bmi,
+                    &bmi,
                     DIB_RGB_COLORS,
                     SRCCOPY,
                 )
@@ -1233,9 +1263,25 @@ fn shell_print_to(path: &std::path::Path, printer: &str, copies: u32) -> Result<
     Ok(())
 }
 
-/// Render a page and show it the way each platform previews: the OS PDF
-/// viewer on desktop, an in-page rasterised overlay on the web. `stem` names
-/// the web download (`{stem}_preview.pdf`); the desktop temp file is unchanged.
+/// The desktop plot preview's picture, drawn by the plot worker and taken by
+/// the UI thread when the work reports back ([`take_preview_page`]).
+#[cfg(not(target_arch = "wasm32"))]
+static PREVIEW_PAGE: std::sync::Mutex<Option<std::sync::Arc<crate::scene::model::pdf_raster::PdfPage>>> =
+    std::sync::Mutex::new(None);
+
+/// Resolution of the plot preview picture (lowered for very large sheets).
+const PREVIEW_DPI: f32 = 150.0;
+
+/// The picture of the last desktop plot preview, once.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn take_preview_page() -> Option<std::sync::Arc<crate::scene::model::pdf_raster::PdfPage>> {
+    PREVIEW_PAGE.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Render a page and show it the way each platform previews: the Plot
+/// Preview window on desktop (drawn in memory, no file is written), an
+/// in-page rasterised overlay on the web. `stem` names the web download
+/// (`{stem}_preview.pdf`).
 pub fn preview_page_pdf(
     stem: &str,
     page: &crate::io::pdf_export::PdfPageInput,
@@ -1243,9 +1289,18 @@ pub fn preview_page_pdf(
     #[cfg(not(target_arch = "wasm32"))]
     {
         let _ = stem;
-        let tmp = temp_pdf_path("preview");
-        crate::io::pdf_export::export_pdf(page, &tmp)?;
-        open_in_viewer(&tmp)
+        let bytes = crate::io::pdf_export::render_pdf_bytes(std::slice::from_ref(page), None)?;
+        let (pages, _) = crate::scene::model::pdf_raster::rasterize_preview_pages(
+            std::sync::Arc::new(bytes),
+            PREVIEW_DPI,
+            1,
+        );
+        let page = pages
+            .into_iter()
+            .next()
+            .ok_or_else(|| "The plot preview could not be drawn.".to_string())?;
+        *PREVIEW_PAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(page);
+        Ok(())
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -1273,7 +1328,6 @@ pub fn preview_pages_pdf(
 #[cfg(target_arch = "wasm32")]
 fn web_preview_overlay(stem: &str, bytes: &[u8]) -> Result<(), String> {
     use crate::scene::model::pdf_raster;
-    const PREVIEW_DPI: f32 = 150.0;
     const MAX_PREVIEW_PAGES: usize = 12;
     let (pages, total_pages) = pdf_raster::rasterize_preview_pages(
         std::sync::Arc::new(bytes.to_vec()),
@@ -1309,6 +1363,21 @@ fn dispatch_to_printer_opts(path: &std::path::Path, opts: &PrintOptions) -> Resu
             default_printer.as_deref(),
             pdf_printto_command().is_some(),
         )?;
+        // A PDF application prints on the printer's default sheet and
+        // orientation; any other page goes the direct route, which sets
+        // them (#2971).
+        let route = match route {
+            PrintRoute::PdfApplication { printer }
+                if !crate::scene::model::pdf_raster::page_size_inches(
+                    &path.to_string_lossy(),
+                    "1",
+                )
+                .is_some_and(|(w, h)| default_sheet_fits(&printer, w * 25.4, h * 25.4)) =>
+            {
+                PrintRoute::Direct { printer }
+            }
+            route => route,
+        };
         let printer = route.printer().to_string();
         let via_application = match &route {
             PrintRoute::PdfApplication { .. } => {
@@ -1370,7 +1439,11 @@ fn dispatch_to_printer_opts(path: &std::path::Path, opts: &PrintOptions) -> Resu
         }
         // The plot PDF is already the sheet at size; a driver default of
         // fitting it into the printable area shrinks a 1:1 plot (#1651).
-        if !opts.driver_options.iter().any(|(key, _)| key == "print-scaling") {
+        if !opts
+            .driver_options
+            .iter()
+            .any(|(key, _)| key == "print-scaling")
+        {
             cmd.arg("-o").arg("print-scaling=none");
         }
         let lp_result = cmd.arg("--").arg(path_str.as_ref()).output();
