@@ -1,11 +1,18 @@
 # Upstream maintenance
 
-The 2026.47.0 review includes the `document` alias for `opencaddocument`,
+The 2026.47.0 review at `d95d37e8` includes the `document` alias for `opencaddocument`,
 Solidcore geometry, modularized app message/update dispatch, expanded browser
 worker file I/O, and the `?embed=1` bridge. Keep the fork's no-automatic-release
 guard, explicit R12 regression target, and private-web analytics exclusion
 when adapting these changes. CI validates code; machine importer compatibility
 still requires separate acceptance.
+
+This revision adds Civil/COGO point-tool changes and pins `opencaddocument` at
+`a42aff6c75d244c51e82ee36d13aed9191613075` (through it, `acadrust` at
+`f1f7a8b46c3162991a1bd95134716b0444f74ef7`). The prior reviewed
+upstream revision and fork both failed three `pdf_export_images_check` tests.
+Do not mark a new rollout accepted merely because the Web build check passes;
+review exact-revision Tests results and record any inherited failure openly.
 
 Remotes:
 

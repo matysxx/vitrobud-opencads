@@ -12,10 +12,11 @@
 - Upstream web deployment: static GitHub Pages artifact
 
 The integrated upstream baseline is Open CAD Studio `2026.47.0` at revision
-`5eb21f0389f1a9f9a93f39c61cf12b4a893abece` (reviewed 2026-11-27). The exact Git
+`d95d37e8cbfff7d6abc90ba69db0aa1e32aa14cc` (reviewed 2026-11-27). The exact Git
 revision identifies the build independently of the release version string.
 The application imports its drawing database as `document` (package
-`opencaddocument`, lockfile revision `b5925f27edda425f936a3469b756ecdb36c10445`)
+`opencaddocument`, lockfile revision `a42aff6c75d244c51e82ee36d13aed9191613075`;
+its `acadrust` dependency is pinned at `f1f7a8b46c3162991a1bd95134716b0444f74ef7`)
 and its graph as `graph` (`5e4dc20c50d1280bed312598fb757ecf71513b54`).
 Solid modeling now uses Solidcore (`8d1db50` in `Cargo.toml`), with local
 `ocs_geom`, `ocs_constraints`, and `ocs_solid` crates; the old `codec` and
@@ -73,6 +74,11 @@ The upstream `?embed=1` path skips service-worker registration; it does not
 provide a Nextcloud integration or server-side CAD storage. Browser recovery/PWA
 caches are not server storage or host backups.
 See `docs/browser-updates.md` before refreshing an active editing session.
+
+The 16 commits after the previous integrated upstream `5eb21f038` primarily
+extend Civil/COGO point workflows and translations. They do not alter the
+fork's R12 export or the PDF image-export test/source paths. A passing web
+type-check is not a passing full Tests workflow or a verified Debian image.
 
 ## Repository target structure
 
