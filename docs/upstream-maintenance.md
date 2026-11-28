@@ -12,7 +12,10 @@ layout/toolbars, snap tracking and translations. They pin `opencaddocument` at
 `840feb9e8f881e30d37f70d5627e2d0e5aad4217` (through it, `acadrust` at
 `a93cbfba7ff0fa7378b1bb7d663f3ac9fd62391d`). The fork carries a minimal
 Chinese locale correction to preserve the literal BACTIONBAR command keywords;
-the reviewed upstream CI fails that test on all three platforms. The prior
+the reviewed upstream CI fails that test on all three platforms. The new
+`ocs_base` crate also needs its own macOS `objc2-app-kit` dependency for
+`NSFont`; declaring it there repairs a macOS-only compile failure without
+altering the Debian/browser runtime. The prior
 reviewed upstream revision and fork failed three `pdf_export_images_check` tests.
 The user explicitly accepted only those three inherited PDF failures for this
 rollout; the tests remain enabled and other failures are not waived. Review

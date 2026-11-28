@@ -81,7 +81,9 @@ layout/toolbars, object-snap tracking, translations, and the document dependency
 update. Upstream also changed a PDF image fixture. One Chinese command prompt
 translated the literal `[Show/Hide/Reset]` keywords and failed the upstream
 cross-locale test on Linux, Windows and macOS; the fork restores these literal
-keywords pending an upstream fix. A passing web type-check is not a passing
+keywords pending an upstream fix. The extracted `ocs_base` crate also has an
+explicit macOS `objc2-app-kit` dependency for its `NSFont` helper; without it
+the macOS CI job fails to compile. A passing web type-check is not a passing
 full Tests workflow or a verified Debian image.
 
 ## Repository target structure

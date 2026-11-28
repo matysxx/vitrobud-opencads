@@ -40,6 +40,9 @@ libc = "0.2"
 x11rb = "0.14"
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "settings", "wayland"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.2", features = ["NSFont"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ocs_plugin_api = { path = "../ocs_plugin_api", features = ["host"] }
 i18n-embed = { version = "0.16", features = ["desktop-requester"] }
