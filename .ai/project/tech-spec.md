@@ -12,11 +12,11 @@
 - Upstream web deployment: static GitHub Pages artifact
 
 The integrated upstream baseline is Open CAD Studio `2026.47.0` at revision
-`d95d37e8cbfff7d6abc90ba69db0aa1e32aa14cc` (reviewed 2026-11-27). The exact Git
+`a744b185c9c44e22125b1e603167c7a6645d56c1` (reviewed 2026-11-28). The exact Git
 revision identifies the build independently of the release version string.
 The application imports its drawing database as `document` (package
-`opencaddocument`, lockfile revision `a42aff6c75d244c51e82ee36d13aed9191613075`;
-its `acadrust` dependency is pinned at `f1f7a8b46c3162991a1bd95134716b0444f74ef7`)
+`opencaddocument`, lockfile revision `840feb9e8f881e30d37f70d5627e2d0e5aad4217`;
+its `acadrust` dependency is pinned at `a93cbfba7ff0fa7378b1bb7d663f3ac9fd62391d`)
 and its graph as `graph` (`5e4dc20c50d1280bed312598fb757ecf71513b54`).
 Solid modeling now uses Solidcore (`8d1db50` in `Cargo.toml`), with local
 `ocs_geom`, `ocs_constraints`, and `ocs_solid` crates; the old `codec` and
@@ -75,10 +75,14 @@ provide a Nextcloud integration or server-side CAD storage. Browser recovery/PWA
 caches are not server storage or host backups.
 See `docs/browser-updates.md` before refreshing an active editing session.
 
-The 16 commits after the previous integrated upstream `5eb21f038` primarily
-extend Civil/COGO point workflows and translations. They do not alter the
-fork's R12 export or the PDF image-export test/source paths. A passing web
-type-check is not a passing full Tests workflow or a verified Debian image.
+The 89 commits after the previous integrated upstream `d95d37e8` include
+module-layer extraction (`ocs_base`), plugin and parser security hardening,
+layout/toolbars, object-snap tracking, translations, and the document dependency
+update. Upstream also changed a PDF image fixture. One Chinese command prompt
+translated the literal `[Show/Hide/Reset]` keywords and failed the upstream
+cross-locale test on Linux, Windows and macOS; the fork restores these literal
+keywords pending an upstream fix. A passing web type-check is not a passing
+full Tests workflow or a verified Debian image.
 
 ## Repository target structure
 
@@ -114,6 +118,12 @@ deployment identifiers and acceptance records remain private and untracked.
 
 - GitHub Tests runs `cargo test --workspace --locked`, including the explicitly
   registered fork test target `export_dxf_r12` (upstream disables test discovery).
+- The user has accepted a narrow rollout exception for only three inherited
+  PDF image tests: `embedded_ole_inside_insert_reaches_rendered_pdf`,
+  `rotated_nonuniform_insert_preserves_pixel_orientation`, and
+  `viewport_projection_clips_images_and_respects_frozen_and_nonplot_layers`.
+  Keep them enabled and report exact-SHA CI outcomes; investigate any other
+  failure before rollout.
 - GitHub Web build check validates the WASM target; the final release bundle
   and worker are built on the Debian host before the web container is replaced.
 - Keep the R12 handlers outside the central update function's stack frame.

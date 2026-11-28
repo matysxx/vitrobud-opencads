@@ -164,6 +164,7 @@ mod dialog;
 mod dynamic;
 pub(in crate::app) mod file;
 mod graphic_attributes;
+mod interface_settings;
 mod keytips;
 pub(in crate::app) mod linetype_manager;
 pub(in crate::app) mod mleader_style;
@@ -1395,7 +1396,7 @@ impl OpenCADStudio {
             }
         }
         #[cfg(target_arch = "wasm32")]
-        crate::sys::set_unsaved_changes_warning(
+        crate::io::host_bridge::report_unsaved_changes(
             self.tabs
                 .iter()
                 .any(|tab| tab.dirty && tab.block_test.is_none()),
@@ -1416,7 +1417,9 @@ impl OpenCADStudio {
         // A typed `<angle` and a Shift axis lock hold for the next point only.
         self.angle_override = None;
         self.axis_lock_dir = None;
-        self.snapper.clear_tracking();
+        // TT points are explicit and survive point commits; only the
+        // dwell-acquired corners are dropped here. Command end clears all.
+        self.snapper.clear_acquired_tracking_points();
         self.snapper.end_cycle();
         self.otrack_active = None;
         self.otrack_cross = None;

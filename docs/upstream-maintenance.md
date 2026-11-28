@@ -1,18 +1,22 @@
 # Upstream maintenance
 
-The 2026.47.0 review at `d95d37e8` includes the `document` alias for `opencaddocument`,
+The 2026.47.0 review at `a744b185c` includes the `document` alias for `opencaddocument`,
 Solidcore geometry, modularized app message/update dispatch, expanded browser
 worker file I/O, and the `?embed=1` bridge. Keep the fork's no-automatic-release
 guard, explicit R12 regression target, and private-web analytics exclusion
 when adapting these changes. CI validates code; machine importer compatibility
 still requires separate acceptance.
 
-This revision adds Civil/COGO point-tool changes and pins `opencaddocument` at
-`a42aff6c75d244c51e82ee36d13aed9191613075` (through it, `acadrust` at
-`f1f7a8b46c3162991a1bd95134716b0444f74ef7`). The prior reviewed
-upstream revision and fork both failed three `pdf_export_images_check` tests.
-Do not mark a new rollout accepted merely because the Web build check passes;
-review exact-revision Tests results and record any inherited failure openly.
+The 89 upstream commits since `d95d37e8` add `ocs_base`, security hardening,
+layout/toolbars, snap tracking and translations. They pin `opencaddocument` at
+`840feb9e8f881e30d37f70d5627e2d0e5aad4217` (through it, `acadrust` at
+`a93cbfba7ff0fa7378b1bb7d663f3ac9fd62391d`). The fork carries a minimal
+Chinese locale correction to preserve the literal BACTIONBAR command keywords;
+the reviewed upstream CI fails that test on all three platforms. The prior
+reviewed upstream revision and fork failed three `pdf_export_images_check` tests.
+The user explicitly accepted only those three inherited PDF failures for this
+rollout; the tests remain enabled and other failures are not waived. Review
+exact-revision Tests results and record any inherited failure openly.
 
 Remotes:
 
@@ -63,8 +67,10 @@ ancestry rather than squashing the synchronization.
 
 ## GitHub and server gates
 
-Publish the reviewed fork commit to GitHub `main` and require Tests and Web build
-check to pass for that exact full SHA. Use that SHA as `ROLLOUT_REVISION` in the
+Publish the reviewed fork commit to GitHub `main` and inspect Tests and Web build
+check for that exact full SHA. A Tests failure is acceptable for this rollout
+only if confined to the three explicitly accepted PDF cases named above; Web,
+MCP, R12 and packaging must pass. Use that SHA as `ROLLOUT_REVISION` in the
 private root `.env`; it drives checkout and image tag without a separate version
 setting. Show the complete SSH command and obtain approval before each remote
 operation under this workspace's operating policy.

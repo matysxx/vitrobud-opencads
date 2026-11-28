@@ -40,7 +40,7 @@ mod block_visibility;
 mod bricscad_visibility_tests;
 #[cfg(test)]
 mod visibilitystates_tests;
-pub(crate) mod calc;
+pub(crate) use crate::calc;
 mod command_driver;
 mod extraction_catalog;
 mod attr_editor;
@@ -51,9 +51,7 @@ mod insert_attributes_tests;
 mod insert_units_tests;
 #[cfg(test)]
 mod work_count_tests;
-pub(crate) use command_driver::{
-    copy_to_clipboard_kernel, define_block_raw_doc, paste_entities_kernel, PasteSpace,
-};
+pub(crate) use command_driver::{copy_to_clipboard_kernel, paste_entities_kernel, PasteSpace};
 mod assistant;
 pub(crate) mod commands;
 #[doc(hidden)]
@@ -410,8 +408,7 @@ pub struct GripPendingValue {
     pub label: &'static str,
 }
 
-mod qselect_state;
-pub use self::qselect_state::*;
+pub use crate::filter::qselect_state::*;
 
 /// The Find and Replace window. Its texts, history and options outlive the
 /// window; the search position and the result list belong to one opening.
@@ -995,6 +992,12 @@ pub(super) struct OpenCADStudio {
     hatch_boundary_warning: Option<crate::ui::window::hatch_dialogs::BoundaryWarningState>,
     /// MENUBAR: the classic pull-down menus show above the ribbon.
     show_menu_bar: bool,
+    /// Where the pull-down menus show while MENUBAR is 1.
+    menu_bar_position: settings::MenuBarPosition,
+    /// STATUSBAR 0 hid the status bar.
+    status_bar_hidden: bool,
+    /// The Interface Settings popover's own state (its open list).
+    interface_settings: crate::ui::interface_settings::State,
     /// The main window is maximized, for the title bar's maximize button.
     main_maximized: bool,
     /// The title bar's empty space is pressed: a move drags the window.
@@ -1193,6 +1196,8 @@ pub(super) struct OpenCADStudio {
     pub save_file_path: String,
     /// SCRIPTCOMMANDS: scripts may run OCS commands (see `UserSettings`).
     pub script_commands: bool,
+    /// Rejection message recorded when a script-restricted command chain fails mid-line.
+    pub(in crate::app) script_command_rejected: Option<String>,
     /// Persisted default viewport background, restored from settings and applied
     /// to every drawing tab (new and opened) so a chosen background survives
     /// restarts (#188). `None` = the built-in dark-grey / off-white defaults.
@@ -2624,8 +2629,7 @@ pub enum ColorPickTarget {
     AttrEditor,
 }
 
-mod clipboard;
-pub use self::clipboard::*;
+pub use crate::scene::clipboard::*;
 
 /// The right-click menu editor's actions.
 #[derive(Debug, Clone)]
@@ -2895,7 +2899,7 @@ impl OpenCADStudio {
             doc_tab_layouts: None,
             doc_tab_hover_gen: 0,
             tab_counter: 0,
-            ribbon: Ribbon::new(),
+            ribbon: Ribbon::with_modules(crate::plugin::all_ribbon_modules()),
             // Populated from the consolidated config after construction
             // (`apply_config`); default empty here.
             recent_files: Vec::new(),
@@ -3073,6 +3077,9 @@ impl OpenCADStudio {
             outline_switch_hover: false,
             hatch_boundary_warning: None,
             show_menu_bar: false,
+            menu_bar_position: settings::MenuBarPosition::OwnRow,
+            status_bar_hidden: false,
+            interface_settings: Default::default(),
             main_maximized: true,
             title_bar_pressed: false,
             ribbon_closed: false,
@@ -3171,6 +3178,7 @@ impl OpenCADStudio {
             savetime_min: 10,
             save_file_path: String::new(),
             script_commands: true,
+            script_command_rejected: None,
             default_bg_color: None,
             default_paper_bg_color: None,
             cliprompt_lines: 3,

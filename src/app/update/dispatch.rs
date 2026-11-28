@@ -234,7 +234,7 @@ impl OpenCADStudio {
                 for line in add_line.lines().chain(config.lines()) {
                     self.command_line.push_info(line);
                 }
-                iced::clipboard::write(config).discard()
+                crate::sys::clipboard_write(config)
             }
             // Drain plugin-to-host requests that arrived outside of a host call.
             // This runs on a periodic timer so long-lived plugin sessions such
@@ -1356,6 +1356,12 @@ impl OpenCADStudio {
             }
 
             Message::WblockSave(block_name) => {
+                if self.read_only {
+                    self.command_line.push_error(
+                        crate::t!("Read-only session (--read-only): saving is disabled.").as_ref(),
+                    );
+                    return Task::none();
+                }
                 let name = block_name.clone();
                 let title = if block_name == "-" {
                     crate::t!("Create Drawing File").into_owned()
@@ -1751,6 +1757,7 @@ impl OpenCADStudio {
                     crate::sys::file_dialog()
                         .set_title(crate::t!("Import OBJ Mesh").as_ref())
                         .add_filter(crate::t!("Wavefront OBJ").as_ref(), &["obj", "OBJ"])
+                        .add_filter("glTF", &["gltf", "glb", "GLTF", "GLB"])
                         .add_filter(crate::t!("All Files").as_ref(), &["*"])
                         .pick_file()
                         .await
@@ -1771,12 +1778,13 @@ impl OpenCADStudio {
                         let handle = crate::sys::file_dialog()
                             .set_title(crate::t!("Import OBJ Mesh").as_ref())
                             .add_filter(crate::t!("Wavefront OBJ").as_ref(), &["obj", "OBJ"])
+                        .add_filter("glTF", &["gltf", "glb", "GLTF", "GLB"])
                             .add_filter(crate::t!("All Files").as_ref(), &["*"])
                             .pick_file()
                             .await?;
                         let path = crate::sys::handle_path(&handle);
                         let bytes = handle.read().await;
-                        let result = crate::io::obj::parse_obj(&String::from_utf8_lossy(&bytes))
+                        let result = crate::io::obj::parse_mesh_file(&path, &bytes, None, None)
                             .ok_or_else(|| "no usable geometry in file".to_string());
                         Some((tab_id, path, result))
                     },
@@ -3768,7 +3776,7 @@ impl OpenCADStudio {
                 if text.is_empty() {
                     Task::none()
                 } else {
-                    iced::clipboard::write(text).discard()
+                    crate::sys::clipboard_write(text)
                 }
             }
 
@@ -7462,6 +7470,14 @@ impl OpenCADStudio {
                 Task::none()
             }
             Message::WblockApply => {
+                if self.read_only {
+                    self.wblock = None;
+                    self.active_modal = None;
+                    self.command_line.push_error(
+                        crate::t!("Read-only session (--read-only): saving is disabled.").as_ref(),
+                    );
+                    return Task::none();
+                }
                 let Some(state) = self.wblock.as_mut() else {
                     return Task::none();
                 };
@@ -10787,6 +10803,9 @@ impl OpenCADStudio {
                 if self.mtext_navigation_key(&key) {
                     return Task::none();
                 }
+                if let Some(task) = self.mtext_editing_key(&key) {
+                    return task;
+                }
                 if self.table_cell_line_break(&key) {
                     return Task::none();
                 }
@@ -11760,6 +11779,20 @@ impl OpenCADStudio {
 
             Message::TitleBar(msg) => self.on_title_bar(msg),
 
+            Message::Interface(msg) => self.on_interface(msg),
+
+            Message::MenuBarPositionChanged(position) => self.on_interface(
+                crate::ui::interface_settings::InterfaceMsg::MenuBarPosition(position),
+            ),
+
+            Message::QatPositionChanged(position) => self.on_interface(
+                crate::ui::interface_settings::InterfaceMsg::QatPosition(position),
+            ),
+
+            Message::StatusBarChanged(shown) => self.on_interface(
+                crate::ui::interface_settings::InterfaceMsg::StatusBarShown(shown),
+            ),
+
             Message::RibbonVisibleChanged(shown) => {
                 self.ribbon_closed = !shown;
                 self.persist_settings_if_changed();
@@ -11970,9 +12003,17 @@ impl OpenCADStudio {
             }
 
             Message::OpenFolder(path) => {
-                // The fonts folder exists only once something is put in it.
-                let _ = std::fs::create_dir_all(&path);
-                crate::sys::open_url(&path, None)
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    // The fonts folder exists only once something is put in it.
+                    let _ = std::fs::create_dir_all(&path);
+                    crate::sys::open_local_path(std::path::Path::new(&path), None)
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = path;
+                    Task::none()
+                }
             }
 
             #[cfg(target_arch = "wasm32")]
@@ -12976,15 +13017,7 @@ impl OpenCADStudio {
 
             Message::AboutCopyInfo => {
                 let info = crate::ui::window::about::report();
-                #[cfg(target_arch = "wasm32")]
-                {
-                    crate::sys::write_clipboard_text(&info);
-                    Task::none()
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    iced::clipboard::write(info).discard()
-                }
+                crate::sys::clipboard_write(info)
             }
 
             // ── Plugin Manager window ─────────────────────────────────────

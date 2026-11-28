@@ -15,6 +15,7 @@ workspace = true
 
 [workspace]
 members = [
+    "crates/ocs_base",
     "crates/ocs_solid",
     "crates/ocs_plugin_api",
     "crates/ocs_save",
@@ -35,6 +36,7 @@ undocumented_unsafe_blocks = "warn"
 winresource = "0.1"
 
 [dependencies]
+ocs_base = { path = "crates/ocs_base" }
 serde_json = "1"
 # Offline validation of the same contracts published to automation clients.
 jsonschema = { version = "0.63", default-features = false }
@@ -54,7 +56,7 @@ clap = { version = "4", features = ["derive", "string"] }
 env_logger = "0.11"
 log = "0.4"
 svgtypes = "0.16"
-document = { package = "opencaddocument", git = "https://github.com/HakanSeven12/opencaddocument.git", rev = "a42aff6c75d244c51e82ee36d13aed9191613075", features = ["serde", "mline-pilot"] }
+document = { package = "opencaddocument", git = "https://github.com/HakanSeven12/opencaddocument.git", rev = "840feb9e8f881e30d37f70d5627e2d0e5aad4217", features = ["serde", "mline-pilot"] }
 # 2D curve algebra, the B-rep model and the constraint solver (from
 # opencadkernel); the operations on solids are Solidcore's.
 ocs_geom = { path = "crates/ocs_geom" }
@@ -132,6 +134,8 @@ parry2d-f64 = "0.31"
 parry3d-f64 = "0.31"
 
 [dev-dependencies]
+# The tests run with their settings and language isolated from the machine.
+ocs_base = { path = "crates/ocs_base", features = ["test-isolation"] }
 fluent-syntax = "0.12"
 iced_test = { git = "https://github.com/iced-rs/iced.git", rev = "23604ff22ab0aad9e00b9327cb7b8546ed84db39" }
 naga = { version = "29", features = ["wgsl-in"] }
