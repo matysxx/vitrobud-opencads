@@ -29,6 +29,8 @@ belongs to another task and must remain untouched.
 - Validate local tests, web/container build feasibility, shell/packaging checks,
   exact-SHA CI, and ancestry before rollout. Do not silently waive new failures.
 - Show each exact SSH command and obtain a fresh approval before execution.
+- Keep the source-build image viable on a resource-constrained Debian host without
+  changing application behavior or using host-local build settings in Git.
 
 ## Out of scope
 

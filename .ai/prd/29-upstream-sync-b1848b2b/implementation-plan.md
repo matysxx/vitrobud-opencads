@@ -13,6 +13,11 @@
    review. Deploy only the published verified SHA via `dev-ops/update`, with an
    explicit SSH command and fresh approval; verify service and HTTP health.
 6. Update the local-only task wiki with results, blockers, and handoff.
+7. If the Debian release image build is killed under memory pressure, verify the
+   old runtime first, then limit Cargo build concurrency in the builder stage.
+   Re-run packaging and privacy checks, publish a separate fork-only commit,
+   require exact-SHA CI, and retry through an explicitly approved repository
+   rollout. Verify the replacement container separately.
 
 ## Stop conditions
 

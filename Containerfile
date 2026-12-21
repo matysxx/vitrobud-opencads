@@ -9,6 +9,9 @@ RUN rustup target add wasm32-unknown-unknown \
     && cargo install wasm-bindgen-cli --version "${WASM_BINDGEN_CLI_VERSION}" --locked
 WORKDIR /build
 COPY . .
+# Trunk invokes Cargo for a large release WASM build. Avoid overlapping rustc
+# processes on resource-constrained build hosts; this does not change artifacts.
+ENV CARGO_BUILD_JOBS=1
 # Upstream Pages publishes a marketing landing page at / and the application
 # at /app/. This private runtime intentionally preserves the established
 # application URL at /, so reverse-proxy routes and user bookmarks do not

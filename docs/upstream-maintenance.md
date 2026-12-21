@@ -73,6 +73,9 @@ The server runs `./dev-ops/update`, rebuilding the application and worker before
 recreating only the web service. Verify checkout, image tag, health, the enabled
 user unit, and browser startup through HTTPS. Record the rollback SHA and final
 result locally; keep the server configuration and task wiki out of public Git.
+The container builder serializes Cargo compilation with `CARGO_BUILD_JOBS=1` to
+reduce peak memory during the release WASM build on smaller Debian hosts. This
+may lengthen a rollout but does not alter the application or published assets.
 
 Follow `docs/browser-updates.md` for acceptance: an existing editing tab can
 intentionally retain its previous worker until all application windows close.

@@ -8,6 +8,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class PackagingTests(unittest.TestCase):
+    def test_container_builder_limits_cargo_parallelism(self):
+        containerfile = (ROOT / "Containerfile").read_text()
+        self.assertIn("ENV CARGO_BUILD_JOBS=1", containerfile)
+
     def test_private_web_entry_excludes_upstream_analytics(self):
         entry = (ROOT / "web-app.html").read_text()
         self.assertNotIn("openaec-analytics-loader", entry)
