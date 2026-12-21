@@ -111,7 +111,10 @@ pub(super) fn drafting_constrain(
 }
 
 /// Constrain `pt` to the nearest polar angle multiple from `base`, measured in
-/// the active UCS plane (identity `xf` = world XY, Z-up).
+/// the active UCS plane (identity `xf` = world XY, Z-up). The point goes
+/// straight onto the ray, as ortho takes it onto its axis: a grid point one
+/// row off a horizontal ray keeps its X, where turning it about `base` would
+/// carry its distance from `base` onto the ray (#4938).
 pub(super) fn polar_constrain(
     pt: glam::DVec3,
     base: glam::DVec3,
@@ -122,18 +125,49 @@ pub(super) fn polar_constrain(
     let b = xf.to_ucs(base);
     let dx = p.x - b.x;
     let dy = p.y - b.y;
-    let dist = (dx * dx + dy * dy).sqrt();
-    if dist < 1e-6 {
+    if dx.hypot(dy) < 1e-6 {
         return pt;
     }
     let step = (step_deg as f64).to_radians();
     let angle = dy.atan2(dx);
     let snapped = (angle / step).round() * step;
-    xf.to_wcs(glam::DVec3::new(
-        b.x + dist * snapped.cos(),
-        b.y + dist * snapped.sin(),
-        p.z,
-    ))
+    let (sin, cos) = snapped.sin_cos();
+    let along = dx * cos + dy * sin;
+    xf.to_wcs(glam::DVec3::new(b.x + along * cos, b.y + along * sin, p.z))
+}
+
+/// The dotted polar tracking guide through `base`, shown while `point` sits
+/// on one of its rays: worked in f64 in the active UCS plane, so the guide
+/// runs through the base point at the snapped angle on large-coordinate
+/// drawings too (f32 rounded both, #3963).
+pub(super) fn polar_guide(
+    base: glam::DVec3,
+    point: glam::DVec3,
+    step_deg: f32,
+    xf: &UcsXform,
+) -> Option<crate::scene::WireModel> {
+    let delta = xf.to_ucs(point) - xf.to_ucs(base);
+    let step = (step_deg as f64).to_radians();
+    if step <= 1e-6 || delta.truncate().length() <= 1e-9 {
+        return None;
+    }
+    let angle = delta.y.atan2(delta.x);
+    let snapped = (angle / step).round() * step;
+    if (snapped - angle).abs() >= 1e-6 {
+        return None;
+    }
+    let dir = xf.vec_to_wcs(glam::DVec3::new(snapped.cos(), snapped.sin(), 0.0)) * 1e5;
+    let (from, to) = (base - dir, base + dir);
+    let mut guide = crate::scene::WireModel::solid_f64(
+        "__polar_guide__".into(),
+        vec![from.to_array(), to.to_array()],
+        [0.2, 0.7, 0.9, 0.6],
+        false,
+    );
+    guide.set_dash_pattern(0.8, [0.5, -0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    guide.aabb = crate::scene::WireModel::UNBOUNDED_AABB;
+    guide.plinegen = true;
+    Some(guide)
 }
 
 /// Return the polar-constrained point while its ray is engaged.
@@ -221,7 +255,7 @@ pub(crate) use crate::scene::bounds::{
 
 /// Generate the next available auto group name ("*A1", "*A2", …).
 pub(super) fn next_group_auto_name(scene: &crate::scene::Scene) -> String {
-    let existing: rustc_hash::FxHashSet<String> = scene.groups().map(|g| g.name.clone()).collect();
+    let existing: rustc_hash::FxHashSet<String> = scene.session.groups().map(|g| g.name.clone()).collect();
     for n in 1..=9999 {
         let name = format!("*A{n}");
         if !existing.contains(&name) {
@@ -305,35 +339,15 @@ pub(super) fn title_case_word(value: &str) -> String {
 
 // ── Window icon ────────────────────────────────────────────────────────────
 
-/// The window icon, rasterised from the same file every other build target
-/// draws its icon from.
-///
-/// This used to redraw the mark stroke by stroke in code, with the background
-/// colour written out as a literal. The taskbar therefore kept showing whatever
-/// the logo used to be, however many times the logo itself was redrawn — the
-/// one icon in the application that did not come from `assets/logo.svg`.
-///
-/// Returns 32×32 RGBA. A logo that cannot be rendered leaves the window with
-/// the platform default rather than something invented here, which would put
-/// this back where it started.
+/// The window icon, scaled from the same picture every build target draws
+/// its app icon from (`assets/app-icon.png`). Returns 32×32 RGBA; a picture
+/// that cannot be read leaves the window with the platform default.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn build_window_icon() -> Option<Vec<u8>> {
     const W: u32 = 32;
-    static LOGO: &[u8] = include_bytes!("../../assets/logo.svg");
-
-    let tree = resvg::usvg::Tree::from_data(LOGO, &resvg::usvg::Options::default()).ok()?;
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(W, W)?;
-    let size = tree.size();
-    // Fit the artwork to the square without distorting it, whatever aspect the
-    // logo happens to have.
-    let scale = (W as f32 / size.width()).min(W as f32 / size.height());
-    let transform = resvg::tiny_skia::Transform::from_translate(
-        (W as f32 - size.width() * scale) / 2.0,
-        (W as f32 - size.height() * scale) / 2.0,
-    )
-    .pre_scale(scale, scale);
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
-    Some(pixmap.take())
+    static ICON: &[u8] = include_bytes!("../../assets/app-icon.png");
+    let icon = image::load_from_memory(ICON).ok()?;
+    Some(icon.resize_exact(W, W, image::imageops::FilterType::Lanczos3).to_rgba8().into_raw())
 }
 
 #[cfg(test)]
@@ -479,6 +493,20 @@ mod clipboard_base_tests {
         let base = base_of_all(&doc);
         assert!(
             base.distance(glam::DVec3::new(100.0, 120.0, 0.0)) < 1e-6,
+            "base {base:?}"
+        );
+    }
+    /// A region with an empty body measures as the all-zero default box,
+    /// which says nothing about where it is: the base stays on the line
+    /// instead of jumping to the origin.
+    #[test]
+    fn empty_region_does_not_pull_the_base_to_the_origin() {
+        let mut doc = doc("", &line((1000.0, 500.0), (1010.0, 500.0)));
+        doc.add_entity(document::EntityType::Region(document::entities::Region::new()))
+            .unwrap();
+        let base = base_of_all(&doc);
+        assert!(
+            base.distance(glam::DVec3::new(1000.0, 500.0, 0.0)) < 1e-6,
             "base {base:?}"
         );
     }

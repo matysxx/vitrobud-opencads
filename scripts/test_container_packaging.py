@@ -12,6 +12,7 @@ class PackagingTests(unittest.TestCase):
         entry = (ROOT / "web-app.html").read_text()
         self.assertNotIn("openaec-analytics-loader", entry)
         self.assertNotIn("open-aec.com/shared/analytics.js", entry)
+        self.assertNotIn("analytics.js", entry)
 
     def test_upstream_publishers_are_disabled_in_fork(self):
         for name in ("weekly-release.yml", "wiki.yml"):

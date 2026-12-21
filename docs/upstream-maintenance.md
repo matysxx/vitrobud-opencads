@@ -1,25 +1,14 @@
 # Upstream maintenance
 
-The 2026.47.0 review at `a744b185c` includes the `document` alias for `opencaddocument`,
-Solidcore geometry, modularized app message/update dispatch, expanded browser
-worker file I/O, and the `?embed=1` bridge. Keep the fork's no-automatic-release
-guard, explicit R12 regression target, and private-web analytics exclusion
-when adapting these changes. CI validates code; machine importer compatibility
-still requires separate acceptance.
-
-The 89 upstream commits since `d95d37e8` add `ocs_base`, security hardening,
-layout/toolbars, snap tracking and translations. They pin `opencaddocument` at
-`840feb9e8f881e30d37f70d5627e2d0e5aad4217` (through it, `acadrust` at
-`a93cbfba7ff0fa7378b1bb7d663f3ac9fd62391d`). The fork carries a minimal
-Chinese locale correction to preserve the literal BACTIONBAR command keywords;
-the reviewed upstream CI fails that test on all three platforms. The new
-`ocs_base` crate also needs its own macOS `objc2-app-kit` dependency for
-`NSFont`; declaring it there repairs a macOS-only compile failure without
-altering the Debian/browser runtime. The prior
-reviewed upstream revision and fork failed three `pdf_export_images_check` tests.
-The user explicitly accepted only those three inherited PDF failures for this
-rollout; the tests remain enabled and other failures are not waived. Review
-exact-revision Tests results and record any inherited failure openly.
+The 2026.52.0 integration candidate at `b1848b2b564fb8c0b2d0cefd95c1fd0f707c63c0`
+is 3933 commits after the last integrated upstream `a744b185c9c44e22125b1e603167c7a6645d56c1`.
+Upstream moved drawing I/O into `crates/ocs_io`, UI messages into `crates/ocs_ui`,
+and session state into `crates/ocs_session`; new commands register through
+`AppCommandStart` rather than the former central match. The fork-specific R12
+writer and command must be adapted at these boundaries. Preserve the release
+guard, explicit R12 regression target, and private-web analytics exclusion.
+Neither passing code tests nor a valid DXF file alone proves machine or Fusion
+import compatibility. Prior test waivers applied to earlier rollouts only.
 
 Remotes:
 
@@ -53,8 +42,10 @@ ancestry rather than squashing the synchronization.
 - Review the `document` alias against `opencaddocument` API changes; ordinary
   SAVE uses converters while the dedicated R12 writer remains separate.
 - Preserve WebGL2 and the separate `EXPORTDXFR12` command, writer, and tests.
-- Keep R12 handlers in `src/app/update/file/dxf_r12.rs` and dispatch/message
-  variants in upstream's modular app structure.
+- Keep R12 handlers in `src/app/update/file/dxf_r12.rs`, the writer in
+  `crates/ocs_io/src/io/export_dxf_r12.rs`, the message in
+  `crates/ocs_ui/src/ui/message.rs`, and the command registration in
+  `src/app/commands/display.rs`.
 - Verify renamed document APIs against the R12 output regression tests.
 - Register fork test targets explicitly when upstream disables auto-discovery.
 - Preserve the weekly-release and wiki-publisher repository guards and
@@ -71,9 +62,9 @@ ancestry rather than squashing the synchronization.
 ## GitHub and server gates
 
 Publish the reviewed fork commit to GitHub `main` and inspect Tests and Web build
-check for that exact full SHA. A Tests failure is acceptable for this rollout
-only if confined to the three explicitly accepted PDF cases named above; Web,
-MCP, R12 and packaging must pass. Use that SHA as `ROLLOUT_REVISION` in the
+check for that exact full SHA. Do not carry over a prior rollout's PDF or macOS
+exception automatically; investigate and disclose each failure. Web, MCP, R12
+and packaging must pass. Use that SHA as `ROLLOUT_REVISION` in the
 private root `.env`; it drives checkout and image tag without a separate version
 setting. Show the complete SSH command and obtain approval before each remote
 operation under this workspace's operating policy.

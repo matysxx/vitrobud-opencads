@@ -24,7 +24,7 @@ FROM ${CADDY_IMAGE} AS runtime
 LABEL org.opencontainers.image.title="Open CAD Studio Web" \
       org.opencontainers.image.description="Rootless static web runtime for Open CAD Studio" \
       org.opencontainers.image.source="https://github.com/matysxx/vitrobud-opencads" \
-      org.opencontainers.image.licenses="GPL-3.0-only"
+      org.opencontainers.image.licenses="GPL-3.0-or-later"
 # The official Caddy binary carries cap_net_bind_service. Rootless Podman
 # correctly refuses to exec that file when the runtime drops every capability
 # and enables no-new-privileges. A normal copy has no file capability and is

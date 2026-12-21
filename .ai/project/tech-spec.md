@@ -3,7 +3,7 @@
 ## Verified upstream baseline
 
 - Project: `HakanSeven12/OpenCADStudio`
-- License: GPL-3.0-only
+- License: GPL-3.0-or-later (current upstream `Cargo.toml`)
 - Implementation: Rust with `iced` and `wgpu`
 - Browser target: WebAssembly built by Trunk from `web-app.html`
 - Native target: desktop binary with optional headless automation server
@@ -11,16 +11,18 @@
 - Upstream container/Compose definition: none
 - Upstream web deployment: static GitHub Pages artifact
 
-The integrated upstream baseline is Open CAD Studio `2026.47.0` at revision
-`a744b185c9c44e22125b1e603167c7a6645d56c1` (reviewed 2026-11-28). The exact Git
-revision identifies the build independently of the release version string.
-The application imports its drawing database as `document` (package
-`opencaddocument`, lockfile revision `840feb9e8f881e30d37f70d5627e2d0e5aad4217`;
-its `acadrust` dependency is pinned at `a93cbfba7ff0fa7378b1bb7d663f3ac9fd62391d`)
-and its graph as `graph` (`5e4dc20c50d1280bed312598fb757ecf71513b54`).
-Solid modeling now uses Solidcore (`8d1db50` in `Cargo.toml`), with local
-`ocs_geom`, `ocs_constraints`, and `ocs_solid` crates; the old `codec` and
-`opencadkernel` aliases no longer describe this baseline.
+The upstream integration candidate is Open CAD Studio `2026.52.0` at revision
+`b1848b2b564fb8c0b2d0cefd95c1fd0f707c63c0` (2026-12-21), replacing the
+last deployed upstream baseline `a744b185c9c44e22125b1e603167c7a6645d56c1`.
+The exact revision identifies a build independently of its version string;
+this candidate is not a deployed baseline until CI and rollout checks pass.
+The modular workspace now places drawing I/O in `crates/ocs_io`, UI messages
+in `crates/ocs_ui`, and session state in `crates/ocs_session`. The fork's R12
+writer is housed in `crates/ocs_io/src/io/export_dxf_r12.rs`, with its UI
+message and app-command routing adapted to those boundaries. The lockfile pins
+`opencaddocument` at `fbac10244f192809585c56d9d91a809d98bc8be6`,
+`acadrust` at `d786f1b575402d59206f4f5207b017f1d69b8a18`, and Solidcore
+at `8d13606427d8f54d4acb41d01ad6aee88579283a`.
 The container builder must install the exact `wasm-bindgen-cli` version selected
 in `Cargo.lock`; for this baseline that version remains `0.2.108`. The verified
 builder baseline remains the official `rust:1.92.0-bookworm` image; the new
@@ -75,16 +77,12 @@ provide a Nextcloud integration or server-side CAD storage. Browser recovery/PWA
 caches are not server storage or host backups.
 See `docs/browser-updates.md` before refreshing an active editing session.
 
-The 89 commits after the previous integrated upstream `d95d37e8` include
-module-layer extraction (`ocs_base`), plugin and parser security hardening,
-layout/toolbars, object-snap tracking, translations, and the document dependency
-update. Upstream also changed a PDF image fixture. One Chinese command prompt
-translated the literal `[Show/Hide/Reset]` keywords and failed the upstream
-cross-locale test on Linux, Windows and macOS; the fork restores these literal
-keywords pending an upstream fix. The extracted `ocs_base` crate also has an
-explicit macOS `objc2-app-kit` dependency for its `NSFont` helper; without it
-the macOS CI job fails to compile. A passing web type-check is not a passing
-full Tests workflow or a verified Debian image.
+The 3933 upstream commits since the previous baseline include extensive
+command, UI and crate refactoring, Civil/IFC tools, plugin API changes, and
+new drawing operations. Re-evaluate the fork's inherited locale/macOS fixes,
+the native/web feature boundary, and any CI exceptions against exact-SHA
+results; a passing web type-check is not a passing full Tests workflow or a
+verified Debian image.
 
 ## Repository target structure
 
@@ -120,12 +118,9 @@ deployment identifiers and acceptance records remain private and untracked.
 
 - GitHub Tests runs `cargo test --workspace --locked`, including the explicitly
   registered fork test target `export_dxf_r12` (upstream disables test discovery).
-- The user has accepted a narrow rollout exception for only three inherited
-  PDF image tests: `embedded_ole_inside_insert_reaches_rendered_pdf`,
-  `rotated_nonuniform_insert_preserves_pixel_orientation`, and
-  `viewport_projection_clips_images_and_respects_frozen_and_nonplot_layers`.
-  Keep them enabled and report exact-SHA CI outcomes; investigate any other
-  failure before rollout.
+- Prior rollout exceptions for PDF tests and an unfinished macOS run do not
+  automatically apply to this new baseline. Keep tests enabled and review
+  exact-SHA CI outcomes before requesting any new exception.
 - GitHub Web build check validates the WASM target; the final release bundle
   and worker are built on the Debian host before the web container is replaced.
 - Keep the R12 handlers outside the central update function's stack frame.

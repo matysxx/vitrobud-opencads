@@ -8,9 +8,14 @@
 
 ## Current tasks
 
+- `OCSSTACK-29` — Integrate upstream `b1848b2b` through the new modular
+  architecture while preserving the R12/container overlay
+  (`29-upstream-sync-b1848b2b/`). This is a candidate until exact-SHA checks
+  and deployment acceptance finish; older rollout exceptions do not transfer.
+
 - `OCSSTACK-28` — Sync reviewed upstream revision `a744b185c` and retain the
-  container/R12 overlay (`28-upstream-sync-a744b185/`). The user accepts only
-  the three previously identified inherited PDF failures for rollout.
+  container/R12 overlay (`28-upstream-sync-a744b185/`). The three previously
+  identified inherited PDF failures were accepted only for that rollout.
 
 - `OCSSTACK-27` — Sync reviewed upstream revision `d95d37e8` while preserving the private web stack
   (`27-upstream-sync-d95d37e8/`)
