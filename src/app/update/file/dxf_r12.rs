@@ -12,7 +12,9 @@ impl OpenCADStudio {
 
         #[cfg(target_arch = "wasm32")]
         {
-            match crate::io::export_dxf_r12::export_to_bytes(&self.tabs[i].scene.document) {
+            match crate::io::export_dxf_r12::export_to_bytes(
+                &self.tabs[i].scene.session.document,
+            ) {
                 Ok((bytes, report)) => {
                     crate::sys::download_bytes(&filename, &bytes);
                     self.command_line.push_output(
@@ -51,7 +53,7 @@ impl OpenCADStudio {
         &mut self,
         path: std::path::PathBuf,
     ) -> Task<Message> {
-        let snapshot = self.tabs[self.active_tab].scene.document.clone();
+        let snapshot = self.tabs[self.active_tab].scene.session.document.clone();
         let result_path = path.clone();
         Task::perform(
             async move { crate::io::export_dxf_r12::export_to_file(&snapshot, &result_path) },
