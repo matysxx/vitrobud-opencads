@@ -1813,13 +1813,14 @@ impl OpenCADStudio {
                     let near_candidates = nearest_wires
                         .filter(|_| !intersections_ready)
                         .map(|wires| {
-                            self.tabs[i].scene.interaction_candidates_near(
+                            self.tabs[i].scene.interaction_snap_hover_candidates_near(
                                 wires,
                                 cursor_world,
                                 view_rot,
                                 eye,
                                 bounds,
                                 self.snapper.osnap_radius_px,
+                                true,
                             )
                         });
                     let near = self.snapper.snap_nearest_preview(
@@ -1998,7 +1999,7 @@ impl OpenCADStudio {
                             }
                         }
                         if self.tabs[i].active_ucs.is_none() && !drafted_elevation {
-                            pt.z = 0.0;
+                            pt.z = self.drafting_elevation(i);
                         }
                     }
                     pt
@@ -2110,14 +2111,19 @@ impl OpenCADStudio {
             let hit_test_ms = crate::perf::elapsed_ms(hit_test_started);
             let all_wire_count = all_wires.len();
             let candidate_started = perf_move.then(Instant::now);
-            let snap_candidates = self.tabs[i].scene.interaction_candidates_near(
+            let snap_candidates = self.tabs[i].scene.interaction_snap_hover_candidates_near(
                 all_wires,
                 snap_cursor,
                 view_rot,
                 eye,
                 bounds,
                 self.snapper.osnap_radius_px,
+                fast_point,
             );
+            let snap_pending = snap_candidates.is_indexed()
+                && snap_candidates.len() == 0
+                && snap_candidates.query_aabb().is_none()
+                && snap_candidates.screen_query().is_none();
             let candidate_ms = crate::perf::elapsed_ms(candidate_started);
             if perf_move && (hit_test_ms >= 1.0 || candidate_ms >= 1.0) {
                 crate::perf_record!(
@@ -2206,6 +2212,8 @@ impl OpenCADStudio {
                 })
                 .flatten();
             let snap_started = perf_move.then(Instant::now);
+            // OSNAPZ follows the tab's UCS and elevation (#5366).
+            self.sync_osnap_z_plane(i);
             self.tabs[i].snap_result = if (needs_entity && !entity_pick_takes_points)
                 || is_gathering
                 || needs_structure
@@ -2492,7 +2500,7 @@ impl OpenCADStudio {
                     && !drafted_elevation
                     && !snap_keeps_elevation(pull.map(|s| s.snap_type))
                 {
-                    pt.z = 0.0;
+                    pt.z = self.drafting_elevation(i);
                 }
                 pt
             };
@@ -2547,7 +2555,7 @@ impl OpenCADStudio {
                     && self.tabs[i].active_ucs.is_none()
                     && !uses_command_cursor_plane
                 {
-                    pt.z = 0.0;
+                    pt.z = self.drafting_elevation(i);
                 }
                 let locked = !needs_entity
                     && self.tabs[i].active_cmd.is_some()
@@ -3219,7 +3227,7 @@ impl OpenCADStudio {
                 // Stationary OTRACK acquisition needs repeated observations,
                 // not just the first resolved snap. Keep ticks alive only
                 // until that candidate has acquired (or disappeared).
-                snap_resolved: !(self.snapper.tracking_active()
+                snap_resolved: !snap_pending && !(self.snapper.tracking_active()
                     && self.snapper.last_snap_world.is_some()
                     && !self.snapper.dwell_acquired),
                 full_snap_due: Instant::now()

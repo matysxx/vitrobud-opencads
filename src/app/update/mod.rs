@@ -999,6 +999,7 @@ impl OpenCADStudio {
                 ));
             }
         }
+        self.refresh_surface_explorer();
         // A window opened from Options (shortcuts, aliases, a colour, units,
         // plot, plugins) is its child: closing it comes back to Options.
         if from_options
@@ -1075,6 +1076,12 @@ impl OpenCADStudio {
         if !pointer_motion {
             self.sync_text_editor_ribbon();
             self.sync_hatch_ribbon();
+            // The Image tab follows a selection of raster images only.
+            let blocked = testing
+                || block_editing
+                || cells_picked
+                || crate::ui::ribbon::text_editor::open();
+            self.sync_image_tab(blocked);
         }
         // The ribbon light follows the pane that is actually rendered, so a
         // session ending, a clean screen or another tab closes the light with it.
@@ -1342,7 +1349,13 @@ impl OpenCADStudio {
                     Message::Shortcut(ShortcutMsg::Pressed(key)) if key == "ENTER" => Some('S'),
                     _ => None,
                 };
+                // In the quit list Enter applies the ticks as they are.
+                let enter = matches!(&msg, Message::CommandLine(CommandLineMsg::Submit))
+                    || matches!(&msg, Message::Shortcut(ShortcutMsg::Pressed(key)) if key == "ENTER");
                 let answer = match letter {
+                    Some('S') if enter && self.quit_list_shown() => {
+                        Some(Message::UnsavedDialog(UnsavedDialogMsg::Apply))
+                    }
                     Some('S') => Some(Message::UnsavedDialog(UnsavedDialogMsg::Save)),
                     Some('N') => Some(Message::UnsavedDialog(UnsavedDialogMsg::Discard)),
                     Some('C') => Some(Message::UnsavedDialog(UnsavedDialogMsg::Cancel)),
@@ -1472,6 +1485,19 @@ impl OpenCADStudio {
                 if let Some(task) = self.prop_tab(key == "TAB") {
                     return task;
                 }
+            }
+        }
+        // After a click in the Surface Explorer's list, ↑/↓ move through
+        // its rows and Ctrl+↑/↓ move a composite's source (#4772).
+        if let Message::ArrowKeyPressed {
+            direction: direction @ (crate::app::ArrowKey::Up | crate::app::ArrowKey::Down),
+            shortcut,
+            ..
+        } = &msg
+        {
+            let ctrl = shortcut.to_ascii_uppercase().contains("CTRL+");
+            if let Some(task) = self.surface_explorer_arrow(*direction, ctrl) {
+                return task;
             }
         }
         // After a click in the Layer manager's table, ↑/↓ move through its
@@ -1843,6 +1869,7 @@ mod plugins;
 mod pointer;
 mod prop;
 mod shell;
+pub(in crate::app) use shell::check_for_update;
 mod small_dialogs;
 mod styles;
 mod tool_list_keys;
