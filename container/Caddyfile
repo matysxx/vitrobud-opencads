@@ -18,5 +18,7 @@
     }
 
     respond /healthz 200
-    file_server
+    file_server {
+        precompressed gzip
+    }
 }

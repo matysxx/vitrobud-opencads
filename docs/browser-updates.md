@@ -9,6 +9,15 @@ manifest, start URL and service-worker registration follow that root. The build
 stamps the generated worker cache with a hash of the final bundle, reproducing
 upstream Pages packaging without a second version setting. HTTPS remains external.
 
+Upstream now shows transfer progress during cold startup. The private image also
+removes the duplicate Trunk-generated main-WASM preload and serves a precompressed
+WASM sidecar when the browser accepts gzip. The uncompressed file remains as a
+fallback. To verify the deployed behavior, use a fresh browser session: expect
+one main-WASM transfer, `Content-Encoding: gzip` with an appropriate request,
+and a drawing canvas that works in Safari and Chromium. A visible Start page
+alone does not prove the renderer or file workflows work. The external reverse
+proxy may alter transport headers or CSP, so inspect its HTTPS response too.
+
 ## Safe update or rollback acceptance
 
 1. Save/export every open drawing to a durable file. Do not rely only on crash

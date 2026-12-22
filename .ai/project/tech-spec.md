@@ -12,16 +12,16 @@
 - Upstream web deployment: static GitHub Pages artifact
 
 The upstream integration candidate is Open CAD Studio `2026.52.0` at revision
-`b1848b2b564fb8c0b2d0cefd95c1fd0f707c63c0` (2026-12-21), replacing the
-last deployed upstream baseline `a744b185c9c44e22125b1e603167c7a6645d56c1`.
+`f9adc790949882d747a5081a79b16c5f0c00152c` (2026-12-22), 234 commits
+after the previously integrated `b1848b2b564fb8c0b2d0cefd95c1fd0f707c63c0`.
 The exact revision identifies a build independently of its version string;
 this candidate is not a deployed baseline until CI and rollout checks pass.
 The modular workspace now places drawing I/O in `crates/ocs_io`, UI messages
 in `crates/ocs_ui`, and session state in `crates/ocs_session`. The fork's R12
 writer is housed in `crates/ocs_io/src/io/export_dxf_r12.rs`, with its UI
 message and app-command routing adapted to those boundaries. The lockfile pins
-`opencaddocument` at `fbac10244f192809585c56d9d91a809d98bc8be6`,
-`acadrust` at `d786f1b575402d59206f4f5207b017f1d69b8a18`, and Solidcore
+`opencaddocument` at `0fc8c8facbcae1a9e91b4c7d31b23c7b95678602`,
+`acadrust` at `9f4b71ed7234c51b7172f83f99f6ffeae1915ab4`, and Solidcore
 at `8d13606427d8f54d4acb41d01ad6aee88579283a`.
 The container builder must install the exact `wasm-bindgen-cli` version selected
 in `Cargo.lock`; for this baseline that version remains `0.2.108`. The verified
@@ -44,6 +44,11 @@ revision's release build must pass on Debian before rollout is accepted.
 - Stamp the generated service-worker cache from built bundle contents via
   `scripts/stamp-container-cache.sh`, rather than shipping the `v1` placeholder.
   The relative PWA manifest and worker registration resolve at `/`.
+- Prepare the generated bundle before stamping: remove only Trunk's recognized
+  duplicate main-WASM preload and produce deterministic gzip sidecars for WASM.
+  Caddy serves the sidecars when supported, retaining original bytes otherwise.
+  This packaging overlay is required until upstream/Trunk and the serving path
+  eliminate the duplicate cold fetch and uncompressed transfer.
 - Exclude the upstream external analytics loader from `web-app.html`, guarded
   by a packaging regression test. This is not a blanket network-offline policy.
 - Serve the static WASM application with the existing COOP/COEP header policy
@@ -77,9 +82,11 @@ provide a Nextcloud integration or server-side CAD storage. Browser recovery/PWA
 caches are not server storage or host backups.
 See `docs/browser-updates.md` before refreshing an active editing session.
 
-The 3933 upstream commits since the previous baseline include extensive
-command, UI and crate refactoring, Civil/IFC tools, plugin API changes, and
-new drawing operations. Re-evaluate the fork's inherited locale/macOS fixes,
+The 234 newly integrated upstream commits add web load progress, service-worker
+cache behavior changes, IFC web-worker support, and drawing/UI improvements.
+The progress display helps users understand a slow cold start but does not
+remove the duplicate main-WASM preload or compress the transport. Re-evaluate
+the fork's inherited locale/macOS fixes,
 the native/web feature boundary, and any CI exceptions against exact-SHA
 results; a passing web type-check is not a passing full Tests workflow or a
 verified Debian image.

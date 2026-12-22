@@ -21,6 +21,7 @@ RUN trunk build --release \
     --dist dist \
     --html-output index.html \
     web-app.html \
+    && sh scripts/prepare-container-web.sh dist \
     && sh scripts/stamp-container-cache.sh dist
 
 FROM ${CADDY_IMAGE} AS runtime

@@ -1,7 +1,10 @@
 # Upstream maintenance
 
-The 2026.52.0 integration candidate at `b1848b2b564fb8c0b2d0cefd95c1fd0f707c63c0`
-is 3933 commits after the last integrated upstream `a744b185c9c44e22125b1e603167c7a6645d56c1`.
+The 2026.52.0 integration candidate at `f9adc790949882d747a5081a79b16c5f0c00152c`
+is 234 commits after the previously integrated upstream
+`b1848b2b564fb8c0b2d0cefd95c1fd0f707c63c0`. It adds web download
+progress, service-worker caching changes, IFC worker support, and drawing/UI
+changes. This candidate is not deployed merely because it was merged locally.
 Upstream moved drawing I/O into `crates/ocs_io`, UI messages into `crates/ocs_ui`,
 and session state into `crates/ocs_session`; new commands register through
 `AppCommandStart` rather than the former central match. The fork-specific R12
@@ -37,6 +40,9 @@ ancestry rather than squashing the synchronization.
 ## Maintained fork checks
 
 - Keep the container build at the root application URL `/` using `web-app.html`.
+- Keep generated-bundle preparation between Trunk and the worker cache stamp.
+  The packaging test must reject an unrecognized Trunk preload shape; re-evaluate
+  this overlay when Trunk or upstream changes WASM loading.
 - Keep the external analytics loader out of that private web entry; review new
   remote scripts at each merge and run the packaging privacy regression test.
 - Review the `document` alias against `opencaddocument` API changes; ordinary
