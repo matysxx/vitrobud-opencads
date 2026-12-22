@@ -9,20 +9,22 @@ command -v gzip >/dev/null || { echo "gzip is required" >&2; exit 1; }
 
 # Trunk 0.21.14 emits this main-WASM preload in addition to the initializer's
 # own fetch. Fail closed if its output shape changes in a future upgrade.
-pattern='^[[:space:]]*<link rel="preload" href="/OpenCADStudio-[[:alnum:]_-]+_bg[.]wasm" crossorigin="anonymous" integrity="sha384-[^"]+" as="fetch" type="application/wasm">[[:space:]]*$'
-all_preloads=$(grep -Ec 'rel="preload".*type="application/wasm"' "$index" || true)
-matching=$(grep -Ec "$pattern" "$index" || true)
+pattern='<link rel="preload" href="/OpenCADStudio-[[:alnum:]_-]+_bg[.]wasm" crossorigin="anonymous" integrity="sha384-[^"]+" as="fetch" type="application/wasm">'
+# Trunk can concatenate multiple tags on one line. Count tags, not lines, and
+# preserve neighboring modulepreload tags and the rest of the generated HTML.
+all_preloads=$(grep -oE '<link[^>]*rel="preload"[^>]*type="application/wasm"[^>]*>' "$index" | wc -l | tr -d ' ')
+matching=$(grep -oE "$pattern" "$index" | wc -l | tr -d ' ')
 if [ "$all_preloads" -ne 1 ] || [ "$matching" -ne 1 ]; then
     echo "Expected exactly one recognized Trunk main-WASM preload" >&2
     exit 1
 fi
 
-wasm_name=$(grep -E "$pattern" "$index" | sed -E 's#.*href="/([^"]+)".*#\1#')
+wasm_name=$(grep -oE "$pattern" "$index" | sed -E 's#.*href="/([^"]+)".*#\1#')
 test -f "$bundle/$wasm_name" || { echo "Missing main WASM: $wasm_name" >&2; exit 1; }
 
 index_tmp=$(mktemp "$bundle/.index.XXXXXX")
 trap 'rm -f "$index_tmp"' EXIT HUP INT TERM
-sed '/rel="preload".*type="application\/wasm"/d' "$index" > "$index_tmp"
+sed -E "s#${pattern}##" "$index" > "$index_tmp"
 mv "$index_tmp" "$index"
 trap - EXIT HUP INT TERM
 

@@ -42,7 +42,10 @@ ancestry rather than squashing the synchronization.
 - Keep the container build at the root application URL `/` using `web-app.html`.
 - Keep generated-bundle preparation between Trunk and the worker cache stamp.
   The packaging test must reject an unrecognized Trunk preload shape; re-evaluate
-  this overlay when Trunk or upstream changes WASM loading.
+  this overlay when Trunk or upstream changes WASM loading. Trunk can put
+  adjacent link tags on one line; match the exact tag, not the entire line.
+  Keep the expensive Trunk build in a separate Containerfile layer so a
+  packaging-guard correction does not require recompiling Rust.
 - Keep the external analytics loader out of that private web entry; review new
   remote scripts at each merge and run the packaging privacy regression test.
 - Review the `document` alias against `opencaddocument` API changes; ordinary

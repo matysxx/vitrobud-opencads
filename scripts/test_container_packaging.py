@@ -12,9 +12,10 @@ class PackagingTests(unittest.TestCase):
     def test_prepared_web_bundle_removes_only_main_preload_and_compresses_wasm(self):
         with tempfile.TemporaryDirectory() as directory:
             bundle = pathlib.Path(directory)
-            html = ('<link rel="preload" href="/OpenCADStudio-a1b2_bg.wasm" '
+            html = ('<link rel="modulepreload" href="/OpenCADStudio-a1b2.js">'
+                    '<link rel="preload" href="/OpenCADStudio-a1b2_bg.wasm" '
                     'crossorigin="anonymous" integrity="sha384-test" as="fetch" '
-                    'type="application/wasm">\n'
+                    'type="application/wasm"></head>\n'
                     '<link rel="preload" href="/style.css" as="style">\n'
                     '<script>module_or_path: "/OpenCADStudio-a1b2_bg.wasm"</script>\n')
             (bundle / "index.html").write_text(html)
@@ -24,6 +25,7 @@ class PackagingTests(unittest.TestCase):
             subprocess.run(command, check=True)
             output = (bundle / "index.html").read_text()
             self.assertNotIn('type="application/wasm"', output)
+            self.assertIn('<link rel="modulepreload" href="/OpenCADStudio-a1b2.js"></head>', output)
             self.assertIn('href="/style.css"', output)
             self.assertIn('module_or_path: "/OpenCADStudio-a1b2_bg.wasm"', output)
             for name in ("OpenCADStudio-a1b2_bg.wasm", "worker.wasm"):
@@ -41,6 +43,7 @@ class PackagingTests(unittest.TestCase):
                    'crossorigin="anonymous" integrity="sha384-test" as="fetch" '
                    'type="application/wasm">\n')
         for html in ("<p>no preload</p>\n", preload * 2,
+                     (preload.rstrip("\n") * 2) + "\n",
                      preload.replace('integrity="sha384-test" ', "")):
             with self.subTest(html=html), tempfile.TemporaryDirectory() as directory:
                 bundle = pathlib.Path(directory)

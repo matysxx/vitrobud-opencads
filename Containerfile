@@ -20,8 +20,10 @@ RUN trunk build --release \
     --public-url / \
     --dist dist \
     --html-output index.html \
-    web-app.html \
-    && sh scripts/prepare-container-web.sh dist \
+    web-app.html
+# Keep the expensive Trunk result in its own build layer. A packaging guard
+# change must not force another full release WASM compilation.
+RUN sh scripts/prepare-container-web.sh dist \
     && sh scripts/stamp-container-cache.sh dist
 
 FROM ${CADDY_IMAGE} AS runtime
